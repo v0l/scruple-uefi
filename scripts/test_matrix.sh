@@ -1,10 +1,10 @@
 #!/bin/bash
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 run() {
     local name=$1; shift
-    if env "$@" ./run_qemu.sh > "/tmp/scruple-os-matrix-$name.log" 2>&1; then
+    if env "$@" scripts/run_qemu.sh > "/tmp/scruple-os-matrix-$name.log" 2>&1; then
         echo "PASS $name: $(grep -o 'SELFTEST OK.*' "/tmp/scruple-os-matrix-$name.log" | tail -1)"
     else
         echo "FAIL $name (see /tmp/scruple-os-matrix-$name.log)"

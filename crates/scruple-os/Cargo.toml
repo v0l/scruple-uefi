@@ -1,0 +1,17 @@
+[package]
+name = "scruple-os"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+uefi = { version = "0.42", features = ["alloc", "global_allocator", "panic_handler"] }
+smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-tcp", "socket-dhcpv4", "socket-dns"] }
+sha1 = { version = "0.10", default-features = false }
+randomx-uefi = { path = "../randomx-uefi" }
+rustls = { version = "0.23", default-features = false, features = ["tls12"] }
+rustls-rustcrypto = { version = "0.0.2-alpha", default-features = false, features = ["alloc", "tls12", "zeroize"] }
+webpki-roots = "1"
+getrandom = { version = "0.2", features = ["custom"] }
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }

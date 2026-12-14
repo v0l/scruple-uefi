@@ -2,14 +2,21 @@
 
 A UEFI application that mines a `scruple-pool-v1` pool with no operating system. The firmware loads it straight from the EFI system partition, so there is no Linux kernel and no bootloader.
 
-- Network: the firmware's raw packet interface, with `smoltcp` for DHCP, DNS and TCP. WebSocket and the pool messages are in `src/ws.rs` and `src/pool.rs`.
-- Mining: `../randomx-nostd`, a `no_std` RandomX that hashes identically to `randomx-rs` (tested against the official vectors and the repo's own engine). Light mode (256 MB) by default, full mode (2 GB dataset) with `full_mem=true`.
-- Cores: all enabled processors through UEFI MP Services, or `threads=N`.
-- Plain `ws://` and `wss://`. TLS is `rustls` with the pure Rust `rustls-rustcrypto` provider and the Mozilla root set. The clock for certificate checks comes from the firmware RTC, so the machine's time must be right. To trust a private pool CA, put its DER file next to `scruple.conf` as `pool-ca.der`. `sni=` overrides the name checked against the certificate when `pool=` is an IP address.
+## Layout
+
+| Path | What it is |
+|---|---|
+| `crates/scruple-os/` | The app. `net.rs` is the network device over the firmware's packet interface, `link.rs` and `tls.rs` the plain and TLS transports, `ws.rs` and `pool.rs` the WebSocket and pool protocol, `miner.rs` and `worker.rs` the mining engine and multi-core workers, `conf.rs` the config file. |
+| `crates/randomx-uefi/` | The node's own RandomX C++ (JIT included), vendored and built for UEFI with a small shim. |
+| `tools/testpool/` | A host pool that validates every share with `scruple`'s own `RandomXEngine`, plus host-side tests of the shared modules. |
+| `scripts/` | `run_qemu.sh` (boot under OVMF), `test_matrix.sh` (all QEMU cases), `make_iso.sh` (hybrid ISO for Ventoy). |
+| `configs/` | An example `scruple.conf`. |
+
+Network is `smoltcp` for DHCP, DNS and TCP over the firmware's raw packet interface. TLS is `rustls` with the pure Rust `rustls-rustcrypto` provider and the Mozilla root set. The clock for certificate checks comes from the firmware RTC, so the machine's time must be right.
 
 ## Configure
 
-Put a `scruple.conf` next to the boot file on the boot volume:
+Put a `scruple.conf` next to the boot file on the boot volume. See `configs/example.conf`.
 
 ```
 pool=wss://pool.example.org:443
@@ -18,14 +25,18 @@ address=<your payout address>
 worker=rig-1
 threads=0
 full_mem=true
+jit=true
 stop_after=0
 ```
 
-`threads=0` means every core. `stop_after=N` exits after N accepted shares and is for tests. Without the file the defaults point at `10.0.2.2:9090`.
+- `threads=0` means every enabled core. `full_mem=true` uses the 2 GB dataset, otherwise 256 MB light mode.
+- `jit=false` forces the RandomX interpreter. `stop_after=N` exits after N accepted shares and is for tests.
+- To trust a private pool CA, put its DER file next to `scruple.conf` as `pool-ca.der`. `sni=` overrides the name checked against the certificate when `pool=` is an IP address.
+- Without the file the defaults point at `10.0.2.2:9090`, and an empty `address` is a config error.
 
 ## Build
 
-Needs a nightly toolchain with `rust-src` (the build uses a custom UEFI target with SSE2 and AES enabled).
+Needs a nightly toolchain with `rust-src`, and `clang` and `llvm-ar` for RandomX. The build uses a custom UEFI target with SSE2 and AES enabled.
 
 ```bash
 cargo build --release
@@ -35,16 +46,20 @@ The output is `target/x86_64-uefi-sse/release/scruple-os.efi`.
 
 ## Test in QEMU
 
-Needs `qemu-system-x86_64`, OVMF and KVM. The script builds a pool that validates every share with `scruple`'s own `RandomXEngine`, boots the app under OVMF, and passes when the pool accepts the shares.
+Needs `qemu-system-x86_64`, OVMF and KVM. The script builds the test pool, boots the app under OVMF, and passes when the pool accepts the shares.
 
 ```bash
-CPUS=8 MEM=8192 FULL_MEM=true ACCEPT=40 ./run_qemu.sh
-TLS=1 CPUS=2 ./run_qemu.sh
-./test_matrix.sh
+CPUS=8 MEM=8192 FULL_MEM=true ACCEPT=40 scripts/run_qemu.sh
+TLS=1 CPUS=2 scripts/run_qemu.sh
+scripts/test_matrix.sh
 ```
 
-Host-side tests for the shared code: `cd testpool && cargo +stable test --release --target x86_64-unknown-linux-gnu --config 'unstable.build-std=[]' --config 'build.target="x86_64-unknown-linux-gnu"'`
+Host-side tests for the shared code:
+
+```bash
+cd tools/testpool && cargo +stable test --release --target x86_64-unknown-linux-gnu --config 'unstable.build-std=[]' --config 'build.target="x86_64-unknown-linux-gnu"'
+```
 
 ## Boot on hardware
 
-Copy the `.efi` to `EFI/BOOT/BOOTX64.EFI` and your `scruple.conf` to the root of a FAT32 USB stick, then boot it with Secure Boot off.
+Copy the `.efi` to `EFI/BOOT/BOOTX64.EFI` and your `scruple.conf` to the root of a FAT32 USB stick, then boot it with Secure Boot off. For Ventoy, build an ISO with `CONF=my.conf scripts/make_iso.sh` and copy it to the stick.

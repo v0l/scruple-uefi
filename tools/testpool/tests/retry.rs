@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-#[path = "../../src/retry.rs"]
+#[path = "../../../crates/scruple-os/src/retry.rs"]
 mod retry;
 
 #[test]

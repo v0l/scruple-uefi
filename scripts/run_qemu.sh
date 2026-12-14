@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 ACCEPT=${ACCEPT:-3}
 TIMEOUT=${TIMEOUT:-300}
@@ -10,12 +10,12 @@ MEM=${MEM:-2048}
 FULL_MEM=${FULL_MEM:-false}
 THREADS=${THREADS:-0}
 
-cargo build --release
+cargo build --release -p scruple-os
 EFI=target/x86_64-uefi-sse/release/scruple-os.efi
 
-(cd testpool && cargo +stable build --release --target x86_64-unknown-linux-gnu \
+(cd tools/testpool && cargo +stable build --release --target x86_64-unknown-linux-gnu \
     --config 'unstable.build-std=[]' --config 'build.target="x86_64-unknown-linux-gnu"')
-POOL=testpool/target/x86_64-unknown-linux-gnu/release/testpool
+POOL=tools/testpool/target/x86_64-unknown-linux-gnu/release/testpool
 
 ESP=$(mktemp -d)
 trap 'kill ${POOL_PID:-0} ${QEMU_PID:-0} 2>/dev/null || true; rm -rf "$ESP"' EXIT

@@ -2,4 +2,4 @@
 Cargo.lock.bak
 *.iso
 *.efi
-/testpool/target
+/tools/testpool/target

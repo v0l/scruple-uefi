@@ -1,24 +1,13 @@
 [workspace]
-members = [".", "crates/randomx-uefi"]
-exclude = ["testpool"]
+resolver = "2"
+members = ["crates/scruple-os", "crates/randomx-uefi"]
+default-members = ["crates/scruple-os"]
+exclude = ["tools/testpool"]
 
-[package]
-name = "scruple-os"
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
 publish = false
-
-[dependencies]
-uefi = { version = "0.42", features = ["alloc", "global_allocator", "panic_handler"] }
-smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-tcp", "socket-dhcpv4", "socket-dns"] }
-sha1 = { version = "0.10", default-features = false }
-randomx-uefi = { path = "crates/randomx-uefi" }
-rustls = { version = "0.23", default-features = false, features = ["tls12"] }
-rustls-rustcrypto = { version = "0.0.2-alpha", default-features = false, features = ["alloc", "tls12", "zeroize"] }
-webpki-roots = "1"
-getrandom = { version = "0.2", features = ["custom"] }
-base64 = { version = "0.22", default-features = false, features = ["alloc"] }
-serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [profile.release]
 opt-level = 3

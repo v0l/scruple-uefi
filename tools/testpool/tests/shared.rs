@@ -2,13 +2,13 @@
 
 extern crate alloc;
 
-#[path = "../../src/conf.rs"]
+#[path = "../../../crates/scruple-os/src/conf.rs"]
 mod conf;
 
-#[path = "../../src/ws.rs"]
+#[path = "../../../crates/scruple-os/src/ws.rs"]
 mod ws;
 
-#[path = "../../src/miner_math.rs"]
+#[path = "../../../crates/scruple-os/src/miner_math.rs"]
 mod miner_math;
 
 #[test]
