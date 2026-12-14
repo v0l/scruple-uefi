@@ -33,6 +33,13 @@ stop_after=0
 - `jit=false` forces the RandomX interpreter. `stop_after=N` exits after N accepted shares and is for tests.
 - To trust a private pool CA, put its DER file next to `scruple.conf` as `pool-ca.der`. `sni=` overrides the name checked against the certificate when `pool=` is an IP address.
 - Without the file the defaults point at `10.0.2.2:9090`, and an empty `address` is a config error.
+- `thermal=true` throttles threads above `temp_max` (default 85) and stops mining above `temp_crit` (default 95). It needs a real AMD or Intel sensor and is skipped under a hypervisor.
+- `ntp=auto` (default) asks the DHCP server's NTP servers first, then `ntp.ubuntu.com`, then `time.google.com`. `ntp=host[:port]` forces one server and `ntp=off` keeps the firmware clock.
+- `watchdog=120` resets the machine if the app stops responding for that many seconds. A panic prints the message, waits 10 seconds and reboots.
+
+## Setup screen
+
+At boot the app prints `press S for setup` for `setup_wait` seconds (default 4, `0` skips it). Press S to edit every setting on screen and save with S. Saved settings live in UEFI NVRAM under this app's own variable and win over `scruple.conf`. Press R in the screen to delete them and go back to the file. An unattended machine boots straight through after the wait.
 
 ## Build
 

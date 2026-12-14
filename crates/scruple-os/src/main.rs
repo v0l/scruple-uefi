@@ -13,7 +13,10 @@ mod net;
 mod pool;
 mod retry;
 mod sensors;
+mod setup;
 mod sntp;
+mod store;
+mod tui;
 mod thermal;
 mod tls;
 mod worker;
@@ -37,7 +40,7 @@ use pool::ServerMsg;
 
 const SLICE_HASHES: u64 = 1;
 
-fn load_config() -> conf::Config {
+fn load_file_config() -> conf::Config {
     let fs = match boot::get_image_file_system(boot::image_handle()) {
         Ok(fs) => fs,
         Err(e) => {
@@ -63,6 +66,39 @@ fn load_config() -> conf::Config {
             conf::Config::default()
         }
     }
+}
+
+fn load_config() -> conf::Config {
+    let file = load_file_config();
+    let mut cfg = match store::load() {
+        Some(Ok(saved)) => {
+            println!("config: using settings saved in NVRAM (scruple.conf is the fallback)");
+            saved
+        }
+        Some(Err(e)) => {
+            println!("config: saved settings are invalid ({e}), using scruple.conf");
+            file.clone()
+        }
+        None => file.clone(),
+    };
+    if file.setup_wait_secs > 0 && tui::prompt_for_setup(file.setup_wait_secs) {
+        let start = if cfg.address.is_empty() { file.clone() } else { cfg.clone() };
+        match tui::run(&start) {
+            tui::Outcome::Save(c) => {
+                println!("config: saved to NVRAM");
+                cfg = c;
+            }
+            tui::Outcome::StartAsIs => println!("config: starting without saving"),
+            tui::Outcome::Reset => match store::reset() {
+                Ok(()) => {
+                    println!("config: saved settings deleted, using scruple.conf");
+                    cfg = file;
+                }
+                Err(e) => println!("config: reset failed: {e}"),
+            },
+        }
+    }
+    cfg
 }
 
 fn tsc() -> u64 {

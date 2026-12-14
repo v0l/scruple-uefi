@@ -35,6 +35,7 @@ pub struct Config {
     pub watchdog_secs: u64,
     pub ntp: crate::sntp::NtpSetting,
     pub crash_test: Option<CrashTest>,
+    pub setup_wait_secs: u64,
     pub stop_after: u64,
 }
 
@@ -58,9 +59,37 @@ impl Default for Config {
             watchdog_secs: 120,
             ntp: crate::sntp::NtpSetting::Auto,
             crash_test: None,
+            setup_wait_secs: 4,
             stop_after: 0,
         }
     }
+}
+
+pub fn serialize(c: &Config) -> String {
+    use crate::sntp::NtpSetting;
+    let mut s = String::new();
+    let scheme = if c.tls { "wss://" } else { "ws://" };
+    s.push_str(&alloc::format!("pool={scheme}{}:{}\n", c.pool_host, c.pool_port));
+    s.push_str(&alloc::format!("path={}\n", c.ws_path));
+    if let Some(sni) = &c.sni {
+        s.push_str(&alloc::format!("sni={sni}\n"));
+    }
+    s.push_str(&alloc::format!("address={}\n", c.address));
+    s.push_str(&alloc::format!("worker={}\n", c.worker));
+    s.push_str(&alloc::format!("threads={}\n", c.threads));
+    s.push_str(&alloc::format!("full_mem={}\n", c.full_mem));
+    s.push_str(&alloc::format!("jit={}\n", c.jit));
+    s.push_str(&alloc::format!("thermal={}\n", c.thermal));
+    s.push_str(&alloc::format!("temp_max={}\n", c.temp_max));
+    s.push_str(&alloc::format!("temp_crit={}\n", c.temp_crit));
+    s.push_str(&alloc::format!("watchdog={}\n", c.watchdog_secs));
+    s.push_str(&alloc::format!("setup_wait={}\n", c.setup_wait_secs));
+    match &c.ntp {
+        NtpSetting::Auto => s.push_str("ntp=auto\n"),
+        NtpSetting::Off => s.push_str("ntp=off\n"),
+        NtpSetting::Host { host, port } => s.push_str(&alloc::format!("ntp={host}:{port}\n")),
+    }
+    s
 }
 
 pub fn parse(text: &str) -> Result<Config, String> {
@@ -133,6 +162,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 }
             }
             "temp_crit" => c.temp_crit = v.parse().map_err(|_| alloc::format!("line {}: bad temp_crit", n + 1))?,
+            "setup_wait" => c.setup_wait_secs = v.parse().map_err(|_| alloc::format!("line {}: bad setup_wait seconds", n + 1))?,
             "stop_after" => c.stop_after = v.parse().map_err(|_| alloc::format!("line {}: bad stop_after", n + 1))?,
             other => return Err(alloc::format!("line {}: unknown key {other}", n + 1)),
         }
