@@ -25,7 +25,17 @@ fn parses_full_config() {
 }
 
 #[test]
-fn empty_file_is_rejected_for_missing_address() {\n    assert!(conf::parse("").is_err());\n}\n\n#[test]\nfn defaults_apply_when_only_address_is_given() {\n    let c = conf::parse("address=xsl1abc").unwrap();\n    assert_eq!(c.worker, "scruple-os");\n    assert_eq!(c.pool_port, 9090);\n    assert!(c.address == "xsl1abc");\n}
+fn empty_file_is_rejected_for_missing_address() {
+    assert!(conf::parse("").is_err());
+}
+
+#[test]
+fn defaults_apply_when_only_address_is_given() {
+    let c = conf::parse("address=xsl1abc").unwrap();
+    assert_eq!(c.worker, "scruple-os");
+    assert_eq!(c.pool_port, 9090);
+    assert!(c.address == "xsl1abc");
+}
 
 #[test]
 fn rejects_bad_lines() {

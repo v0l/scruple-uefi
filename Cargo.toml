@@ -1,4 +1,6 @@
 [workspace]
+members = [".", "crates/randomx-nostd"]
+exclude = ["testpool"]
 
 [package]
 name = "scruple-os"
