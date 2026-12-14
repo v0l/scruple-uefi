@@ -5,6 +5,9 @@ extern crate alloc;
 #[path = "../../../crates/scruple-os/src/conf.rs"]
 mod conf;
 
+#[path = "../../../crates/scruple-os/src/sntp.rs"]
+mod sntp;
+
 #[path = "../../../crates/scruple-os/src/ws.rs"]
 mod ws;
 
@@ -52,16 +55,19 @@ fn websocket_accept_matches_rfc6455_example() {
 
 #[test]
 fn ntp_setting_defaults_and_overrides() {
+    use sntp::NtpSetting;
     let base = "address=a\n";
-    let c = conf::parse(base).unwrap();
-    assert_eq!(c.ntp_host.as_deref(), Some("pool.ntp.org"));
-    assert_eq!(c.ntp_port, 123);
-    let c = conf::parse(&format!("{base}ntp=10.0.2.2:12345\n")).unwrap();
-    assert_eq!((c.ntp_host.as_deref(), c.ntp_port), (Some("10.0.2.2"), 12345));
-    let c = conf::parse(&format!("{base}ntp=time.example.org\n")).unwrap();
-    assert_eq!((c.ntp_host.as_deref(), c.ntp_port), (Some("time.example.org"), 123));
-    let c = conf::parse(&format!("{base}ntp=off\n")).unwrap();
-    assert_eq!(c.ntp_host, None);
+    assert_eq!(conf::parse(base).unwrap().ntp, NtpSetting::Auto);
+    assert_eq!(conf::parse(&format!("{base}ntp=auto\n")).unwrap().ntp, NtpSetting::Auto);
+    assert_eq!(
+        conf::parse(&format!("{base}ntp=10.0.2.2:12345\n")).unwrap().ntp,
+        NtpSetting::Host { host: "10.0.2.2".into(), port: 12345 }
+    );
+    assert_eq!(
+        conf::parse(&format!("{base}ntp=time.example.org\n")).unwrap().ntp,
+        NtpSetting::Host { host: "time.example.org".into(), port: 123 }
+    );
+    assert_eq!(conf::parse(&format!("{base}ntp=off\n")).unwrap().ntp, NtpSetting::Off);
     assert!(conf::parse(&format!("{base}ntp=host:notaport\n")).is_err());
     assert!(conf::parse(&format!("{base}ntp=:123\n")).is_err());
 }

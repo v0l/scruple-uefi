@@ -154,11 +154,12 @@ enum Phase {
 
 const HANDSHAKE_TIMEOUT_MS: u64 = 30_000;
 const NTP_TRY_MS: u64 = 2_000;
-const NTP_MAX_TRIES: u32 = 3;
-const NTP_TOTAL_MS: u64 = 12_000;
+const NTP_MAX_TRIES: u32 = 2;
+const NTP_TOTAL_MS: u64 = 20_000;
 
 enum NtpStage {
     Waiting,
+    Next,
     Resolving(smoltcp::socket::dns::QueryHandle),
     Send(Ipv4Address),
     Waiting2 { ip: Ipv4Address, nonce: u64, sent_at: Instant, local_ms: u64 },
@@ -244,7 +245,10 @@ fn main() -> Status {
     let mut iface = Interface::new(net_cfg, &mut dev, now());
 
     let mut sockets = SocketSet::new(vec![]);
-    let dhcp_handle = sockets.add(dhcpv4::Socket::new());
+    let mut dhcp_socket = dhcpv4::Socket::new();
+    dhcp_socket.set_parameter_request_list(&[1, 3, 6, sntp::DHCP_OPT_NTP_SERVERS]);
+    dhcp_socket.set_receive_packet_buffer(alloc::boxed::Box::leak(vec![0u8; 1500].into_boxed_slice()));
+    let dhcp_handle = sockets.add(dhcp_socket);
     let dns_handle = sockets.add(dns::Socket::new(&[], vec![]));
     let udp_handle = sockets.add(udp::Socket::new(
         udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 4], vec![0u8; 512]),
@@ -275,9 +279,12 @@ fn main() -> Status {
     let mut rejected = 0u64;
     let mut last_report = now();
     let mut last_wait_note = now();
-    let mut ntp = if cfg.ntp_host.is_some() { NtpStage::Waiting } else { NtpStage::Done };
+    let mut ntp = if matches!(cfg.ntp, sntp::NtpSetting::Off) { NtpStage::Done } else { NtpStage::Waiting };
     let mut ntp_started = now();
     let mut ntp_tries = 0u32;
+    let mut ntp_list: Vec<sntp::Candidate> = Vec::new();
+    let mut ntp_index = 0usize;
+    let mut dhcp_ntp: Vec<[u8; 4]> = Vec::new();
     let mut crash_armed = cfg.crash_test.is_some() && !guard::crash_test_already_fired();
     let mut hps = 0u64;
     let mut rate_t0 = tsc();
@@ -356,13 +363,20 @@ fn main() -> Status {
         let mut connect_to: Option<Ipv4Address> = None;
 
         let dhcp_event = sockets.get_mut::<dhcpv4::Socket>(dhcp_handle).poll().map(|ev| match ev {
-            dhcpv4::Event::Configured(l) => Some((l.address, l.router, l.dns_servers.clone())),
+            dhcpv4::Event::Configured(l) => {
+                let ntp_servers = match &l.packet {
+                    Some(p) => sntp::dhcp_ntp_servers(p.options().map(|o| (o.kind, o.data))),
+                    None => Vec::new(),
+                };
+                Some((l.address, l.router, l.dns_servers.clone(), ntp_servers))
+            }
             dhcpv4::Event::Deconfigured => None,
         });
         if let Some(ev) = dhcp_event {
             match ev {
-                Some((address, router, dns_servers)) => {
-                    println!("dhcp: {} router {:?} dns {:?}", address, router, dns_servers);
+                Some((address, router, dns_servers, ntp_servers)) => {
+                    println!("dhcp: {} router {:?} dns {:?} ntp {:?}", address, router, dns_servers, ntp_servers);
+                    dhcp_ntp = ntp_servers;
                     let changed = lease.is_some() && lease != Some(address);
                     iface.update_ip_addrs(|a| {
                         a.clear();
@@ -390,94 +404,114 @@ fn main() -> Status {
             }
         }
 
-        if lease.is_some() {
-            if let Some(host) = cfg.ntp_host.as_deref() {
-                if matches!(ntp, NtpStage::Waiting) {
-                    ntp_started = t;
-                    match host.parse::<Ipv4Address>() {
-                        Ok(ip) => ntp = NtpStage::Send(ip),
-                        Err(_) => match sockets.get_mut::<dns::Socket>(dns_handle).start_query(iface.context(), host, DnsQueryType::A) {
-                            Ok(h) => {
-                                println!("ntp: resolving {host}");
-                                ntp = NtpStage::Resolving(h);
-                            }
-                            Err(e) => {
-                                println!("ntp: dns error {e:?}, keeping the firmware clock");
-                                ntp = NtpStage::Done;
-                            }
-                        },
-                    }
-                }
-                if let NtpStage::Resolving(h) = ntp {
-                    match sockets.get_mut::<dns::Socket>(dns_handle).get_query_result(h) {
-                        Ok(addrs) => match addrs.iter().find_map(|a| if let IpAddress::Ipv4(v) = a { Some(*v) } else { None }) {
-                            Some(ip) => ntp = NtpStage::Send(ip),
-                            None => {
-                                println!("ntp: no IPv4 address for {host}, keeping the firmware clock");
-                                ntp = NtpStage::Done;
-                            }
-                        },
-                        Err(dns::GetQueryResultError::Pending) => {}
-                        Err(e) => {
-                            println!("ntp: dns failed {e:?}, keeping the firmware clock");
-                            ntp = NtpStage::Done;
-                        }
-                    }
-                }
-                if let NtpStage::Send(ip) = ntp {
-                    let u = sockets.get_mut::<udp::Socket>(udp_handle);
-                    if !u.is_open() {
-                        let _ = u.bind(50000 + (tsc() % 10000) as u16);
-                    }
-                    let nonce = ((tsc() as u64) << 20) ^ tsc().rotate_left(17);
-                    let req = sntp::build_request(nonce);
-                    let sent = u.send_slice(&req, (IpAddress::Ipv4(ip), cfg.ntp_port));
-                    match sent {
-                        Ok(()) => {
-                            ntp_tries += 1;
-                            ntp = NtpStage::Waiting2 { ip, nonce, sent_at: t, local_ms: rtc_unix_time() * 1000 };
-                        }
-                        Err(e) => {
-                            println!("ntp: send failed {e:?}, keeping the firmware clock");
-                            ntp = NtpStage::Done;
-                        }
-                    }
-                }
-                if let NtpStage::Waiting2 { ip, nonce, sent_at, local_ms } = ntp {
-                    let u = sockets.get_mut::<udp::Socket>(udp_handle);
-                    let mut buf = [0u8; 128];
-                    let mut finished = false;
-                    while let Ok((n, _)) = u.recv_slice(&mut buf) {
-                        match sntp::parse_response(&buf[..n], nonce) {
-                            Ok(server_ms) => {
-                                let rtt = (t - sent_at).total_millis();
-                                let off = sntp::offset_ms(server_ms, rtt, local_ms);
-                                CLOCK_OFFSET_MS.store(off, core::sync::atomic::Ordering::Relaxed);
-                                println!("ntp: {host} answered, clock offset {off} ms (round trip {rtt} ms), unix {}", unix_time());
-                                finished = true;
-                                break;
-                            }
-                            Err(why) => println!("ntp: ignoring reply ({why:?})"),
-                        }
-                    }
-                    if finished {
-                        u.close();
-                        ntp = NtpStage::Done;
-                    } else if (t - sent_at).total_millis() >= NTP_TRY_MS {
-                        if ntp_tries >= NTP_MAX_TRIES {
-                            println!("ntp: no answer from {host} after {ntp_tries} tries, keeping the firmware clock");
-                            u.close();
-                            ntp = NtpStage::Done;
-                        } else {
-                            ntp = NtpStage::Send(ip);
-                        }
-                    }
-                }
-                if !matches!(ntp, NtpStage::Done) && (t - ntp_started).total_millis() > NTP_TOTAL_MS {
-                    println!("ntp: gave up after {} ms, keeping the firmware clock", NTP_TOTAL_MS);
+        if lease.is_some() && !matches!(ntp, NtpStage::Done) {
+            if matches!(ntp, NtpStage::Waiting) {
+                ntp_started = t;
+                ntp_list = sntp::candidates(&cfg.ntp, &dhcp_ntp);
+                ntp_index = 0;
+                if ntp_list.is_empty() {
                     ntp = NtpStage::Done;
+                } else {
+                    ntp = NtpStage::Next;
                 }
-            } else {
+            }
+            if matches!(ntp, NtpStage::Next) {
+                match ntp_list.get(ntp_index).cloned() {
+                    None => {
+                        println!("ntp: no server answered, keeping the firmware clock");
+                        ntp = NtpStage::Done;
+                    }
+                    Some(c) => {
+                        ntp_tries = 0;
+                        match c.target {
+                            sntp::Target::Ip(o) => ntp = NtpStage::Send(Ipv4Address::new(o[0], o[1], o[2], o[3])),
+                            sntp::Target::Host(ref h) => {
+                                match sockets.get_mut::<dns::Socket>(dns_handle).start_query(iface.context(), h, DnsQueryType::A) {
+                                    Ok(q) => {
+                                        println!("ntp: resolving {h} ({})", c.label);
+                                        ntp = NtpStage::Resolving(q);
+                                    }
+                                    Err(e) => {
+                                        println!("ntp: dns error for {h}: {e:?}");
+                                        ntp_index += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let NtpStage::Resolving(q) = ntp {
+                match sockets.get_mut::<dns::Socket>(dns_handle).get_query_result(q) {
+                    Ok(addrs) => match addrs.iter().find_map(|a| if let IpAddress::Ipv4(v) = a { Some(*v) } else { None }) {
+                        Some(ip) => ntp = NtpStage::Send(ip),
+                        None => {
+                            println!("ntp: no IPv4 address, trying the next server");
+                            ntp_index += 1;
+                            ntp = NtpStage::Next;
+                        }
+                    },
+                    Err(dns::GetQueryResultError::Pending) => {}
+                    Err(e) => {
+                        println!("ntp: dns failed {e:?}, trying the next server");
+                        ntp_index += 1;
+                        ntp = NtpStage::Next;
+                    }
+                }
+            }
+            if let NtpStage::Send(ip) = ntp {
+                let port = ntp_list.get(ntp_index).map_or(123, |c| c.port);
+                let u = sockets.get_mut::<udp::Socket>(udp_handle);
+                if !u.is_open() {
+                    let _ = u.bind(50000 + (tsc() % 10000) as u16);
+                }
+                let nonce = ((tsc() as u64) << 20) ^ tsc().rotate_left(17);
+                match u.send_slice(&sntp::build_request(nonce), (IpAddress::Ipv4(ip), port)) {
+                    Ok(()) => {
+                        ntp_tries += 1;
+                        ntp = NtpStage::Waiting2 { ip, nonce, sent_at: t, local_ms: rtc_unix_time() * 1000 };
+                    }
+                    Err(e) => {
+                        println!("ntp: send to {ip} failed {e:?}, trying the next server");
+                        ntp_index += 1;
+                        ntp = NtpStage::Next;
+                    }
+                }
+            }
+            if let NtpStage::Waiting2 { ip, nonce, sent_at, local_ms } = ntp {
+                let label = ntp_list.get(ntp_index).map_or("", |c| c.label);
+                let u = sockets.get_mut::<udp::Socket>(udp_handle);
+                let mut buf = [0u8; 128];
+                let mut finished = false;
+                while let Ok((n, _)) = u.recv_slice(&mut buf) {
+                    match sntp::parse_response(&buf[..n], nonce) {
+                        Ok(server_ms) => {
+                            let rtt = (t - sent_at).total_millis();
+                            let off = sntp::offset_ms(server_ms, rtt, local_ms);
+                            CLOCK_OFFSET_MS.store(off, core::sync::atomic::Ordering::Relaxed);
+                            println!("ntp: {ip} ({label}) answered, clock offset {off} ms (round trip {rtt} ms), unix {}", unix_time());
+                            finished = true;
+                            break;
+                        }
+                        Err(why) => println!("ntp: ignoring reply from {ip} ({why:?})"),
+                    }
+                }
+                if finished {
+                    u.close();
+                    ntp = NtpStage::Done;
+                } else if (t - sent_at).total_millis() >= NTP_TRY_MS {
+                    if ntp_tries >= NTP_MAX_TRIES {
+                        println!("ntp: no answer from {ip} ({label}), trying the next server");
+                        ntp_index += 1;
+                        ntp = NtpStage::Next;
+                    } else {
+                        ntp = NtpStage::Send(ip);
+                    }
+                }
+            }
+            if !matches!(ntp, NtpStage::Done) && (t - ntp_started).total_millis() > NTP_TOTAL_MS {
+                println!("ntp: gave up after {} ms, keeping the firmware clock", NTP_TOTAL_MS);
+                sockets.get_mut::<udp::Socket>(udp_handle).close();
                 ntp = NtpStage::Done;
             }
         }

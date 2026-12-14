@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+extern crate alloc;
+
 #[path = "../../../crates/scruple-os/src/sntp.rs"]
 mod sntp;
 
@@ -14,6 +16,64 @@ fn reply(nonce: u64, unix_secs: u64, frac: u32) -> [u8; PACKET_LEN] {
     p[40..44].copy_from_slice(&ntp.to_be_bytes());
     p[44..48].copy_from_slice(&frac.to_be_bytes());
     p
+}
+
+#[test]
+fn dhcp_option_42_lists_every_usable_server_once() {
+    let opts: Vec<(u8, &[u8])> = vec![
+        (6, &[10, 0, 0, 1]),
+        (42, &[10, 0, 0, 5, 10, 0, 0, 6, 10, 0, 0, 5]),
+        (42, &[192, 168, 1, 1, 0, 0, 0, 0, 255, 255, 255, 255, 224, 0, 0, 1]),
+    ];
+    assert_eq!(
+        dhcp_ntp_servers(opts.into_iter()),
+        vec![[10, 0, 0, 5], [10, 0, 0, 6], [192, 168, 1, 1]]
+    );
+}
+
+#[test]
+fn dhcp_option_42_with_a_ragged_tail_keeps_the_whole_addresses() {
+    let opts: Vec<(u8, &[u8])> = vec![(42, &[10, 0, 0, 5, 1, 2])];
+    assert_eq!(dhcp_ntp_servers(opts.into_iter()), vec![[10, 0, 0, 5]]);
+    assert!(dhcp_ntp_servers(std::iter::empty()).is_empty());
+    let none: Vec<(u8, &[u8])> = vec![(42, &[])];
+    assert!(dhcp_ntp_servers(none.into_iter()).is_empty());
+}
+
+#[test]
+fn auto_tries_dhcp_first_then_ubuntu_then_google() {
+    let c = candidates(&NtpSetting::Auto, &[[10, 0, 0, 5]]);
+    let labels: Vec<&str> = c.iter().map(|x| x.label).collect();
+    assert_eq!(labels, vec!["dhcp", "fallback", "fallback"]);
+    assert_eq!(c[0].target, Target::Ip([10, 0, 0, 5]));
+    assert_eq!(c[1].target, Target::Host("ntp.ubuntu.com".into()));
+    assert_eq!(c[2].target, Target::Host("time.google.com".into()));
+    assert!(c.iter().all(|x| x.port == 123));
+}
+
+#[test]
+fn auto_without_dhcp_servers_uses_only_the_fallbacks() {
+    let c = candidates(&NtpSetting::Auto, &[]);
+    assert_eq!(c.len(), 2);
+    assert!(c.iter().all(|x| x.label == "fallback"));
+}
+
+#[test]
+fn a_configured_server_replaces_the_whole_chain() {
+    let c = candidates(&NtpSetting::Host { host: "10.0.2.2".into(), port: 99 }, &[[1, 2, 3, 4]]);
+    assert_eq!(c.len(), 1);
+    assert_eq!((c[0].target.clone(), c[0].port), (Target::Ip([10, 0, 2, 2]), 99));
+    let c = candidates(&NtpSetting::Host { host: "time.example.org".into(), port: 123 }, &[]);
+    assert_eq!(c[0].target, Target::Host("time.example.org".into()));
+    assert!(candidates(&NtpSetting::Off, &[[1, 2, 3, 4]]).is_empty());
+}
+
+#[test]
+fn ipv4_parser_is_strict() {
+    assert_eq!(parse_ipv4("10.0.2.2"), Some([10, 0, 2, 2]));
+    for bad in ["10.0.2", "10.0.2.2.2", "10.0.2.256", "a.b.c.d", "", "10..2.2", "1000.0.0.1", "ntp.ubuntu.com"] {
+        assert_eq!(parse_ipv4(bad), None, "{bad}");
+    }
 }
 
 #[test]

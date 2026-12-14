@@ -30,7 +30,9 @@ full_mem=$FULL_MEM
 jit=${JIT:-true}
 stop_after=$ACCEPT
 EOF
-if [ -n "${NTP_MODE:-}" ]; then
+if [ -n "${NTP_CONF:-}" ]; then
+    echo "ntp=$NTP_CONF" >> "$ESP/scruple.conf"
+elif [ -n "${NTP_MODE:-}" ]; then
     echo "ntp=10.0.2.2:${NTP_PORT:-12323}" >> "$ESP/scruple.conf"
 else
     echo "ntp=off" >> "$ESP/scruple.conf"

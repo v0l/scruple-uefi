@@ -1,8 +1,33 @@
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
 pub const PACKET_LEN: usize = 48;
+pub const DHCP_OPT_NTP_SERVERS: u8 = 42;
+pub const FALLBACK_HOSTS: [&str; 2] = ["ntp.ubuntu.com", "time.google.com"];
 const NTP_TO_UNIX_SECS: u64 = 2_208_988_800;
 const ERA_SECS: u64 = 1 << 32;
 const MIN_PLAUSIBLE_UNIX: u64 = 1_577_836_800;
 const MAX_PLAUSIBLE_UNIX: u64 = 4_102_444_800;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NtpSetting {
+    Auto,
+    Off,
+    Host { host: String, port: u16 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Ip([u8; 4]),
+    Host(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub target: Target,
+    pub port: u16,
+    pub label: &'static str,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reject {
@@ -13,6 +38,63 @@ pub enum Reject {
     WrongOriginate,
     NoTransmitTime,
     ImplausibleTime,
+}
+
+pub fn dhcp_ntp_servers<'a>(options: impl Iterator<Item = (u8, &'a [u8])>) -> Vec<[u8; 4]> {
+    let mut out: Vec<[u8; 4]> = Vec::new();
+    for (kind, data) in options {
+        if kind != DHCP_OPT_NTP_SERVERS {
+            continue;
+        }
+        for chunk in data.chunks_exact(4) {
+            let ip = [chunk[0], chunk[1], chunk[2], chunk[3]];
+            let usable = ip != [0, 0, 0, 0] && ip != [255, 255, 255, 255] && ip[0] < 224;
+            if usable && !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+    }
+    out
+}
+
+pub fn candidates(setting: &NtpSetting, dhcp: &[[u8; 4]]) -> Vec<Candidate> {
+    match setting {
+        NtpSetting::Off => Vec::new(),
+        NtpSetting::Host { host, port } => {
+            let target = match parse_ipv4(host) {
+                Some(ip) => Target::Ip(ip),
+                None => Target::Host(host.clone()),
+            };
+            alloc::vec![Candidate { target, port: *port, label: "configured" }]
+        }
+        NtpSetting::Auto => {
+            let mut v: Vec<Candidate> = dhcp
+                .iter()
+                .map(|ip| Candidate { target: Target::Ip(*ip), port: 123, label: "dhcp" })
+                .collect();
+            for h in FALLBACK_HOSTS {
+                v.push(Candidate { target: Target::Host(h.to_string()), port: 123, label: "fallback" });
+            }
+            v
+        }
+    }
+}
+
+pub fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
+    let mut out = [0u8; 4];
+    let mut n = 0;
+    for part in s.split('.') {
+        if n == 4 || part.is_empty() || part.len() > 3 {
+            return None;
+        }
+        out[n] = part.parse().ok()?;
+        n += 1;
+    }
+    if n == 4 {
+        Some(out)
+    } else {
+        None
+    }
 }
 
 pub fn build_request(nonce: u64) -> [u8; PACKET_LEN] {
