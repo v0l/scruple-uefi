@@ -293,6 +293,7 @@ pub fn init_dataset(cache: &Cache, dataset: &Dataset, mut progress: impl FnMut(u
     let mut last = 0;
     loop {
         dataset_chunks(0);
+        crate::guard::feed();
         let done = G.items_done.load(Ordering::SeqCst);
         if done >= total {
             break;

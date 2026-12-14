@@ -5,6 +5,7 @@ extern crate alloc;
 
 mod clock;
 mod conf;
+mod guard;
 mod link;
 mod miner;
 mod miner_math;
@@ -156,9 +157,8 @@ fn mask() -> [u8; 4] {
 fn main() -> Status {
     uefi::helpers::init().unwrap();
     println!("scruple-os: UEFI app, no kernel, no bootloader");
-    let _ = boot::set_watchdog_timer(0, 0x10000, None);
-
     let cfg = load_config();
+    guard::start(cfg.watchdog_secs);
     println!("pool {}:{} path {} worker {}", cfg.pool_host, cfg.pool_port, cfg.ws_path, cfg.worker);
 
     let tsc_hz = calibrate_tsc_hz();
@@ -253,6 +253,7 @@ fn main() -> Status {
     let mut rejected = 0u64;
     let mut last_report = now();
     let mut last_wait_note = now();
+    let mut crash_armed = cfg.crash_test.is_some() && !guard::crash_test_already_fired();
     let mut hps = 0u64;
     let mut rate_t0 = tsc();
     let mut rate_h0 = 0u64;
@@ -279,6 +280,28 @@ fn main() -> Status {
     loop {
         let t = now();
         iface.poll(t, &mut dev, &mut sockets);
+        guard::feed();
+        if crash_armed {
+            if let Some(ct) = cfg.crash_test {
+                let (secs, hang) = match ct {
+                    conf::CrashTest::Panic(s) => (s, false),
+                    conf::CrashTest::Hang(s) => (s, true),
+                };
+                if (tsc() - boot_tsc) / tsc_hz >= secs {
+                    crash_armed = false;
+                    guard::mark_crash_test_fired();
+                    if hang {
+                        println!("crash test: hanging now, the watchdog should reset in {} s", cfg.watchdog_secs);
+                        loop {
+                            core::hint::spin_loop();
+                        }
+                    } else {
+                        println!("crash test: panicking now");
+                        panic!("crash test");
+                    }
+                }
+            }
+        }
 
         if lease.is_none() && (t - last_wait_note).total_millis() >= 5_000 {
             last_wait_note = t;
@@ -526,6 +549,10 @@ fn main() -> Status {
                     fail = Some("pool closed the connection".into());
                     break;
                 }
+                ws::Frame::Invalid => {
+                    fail = Some("pool sent an oversized frame".into());
+                    break;
+                }
                 ws::Frame::Other => {}
             }
         }
@@ -587,6 +614,7 @@ fn main() -> Status {
         if cfg.stop_after > 0 && accepted >= cfg.stop_after {
             let total = engine.hashes();
             println!("SELFTEST OK: accepted={accepted} rejected={rejected} hashes={total} cores={}", engine.workers());
+            guard::mark_clean_exit();
             engine.stop();
             link.send(&ws::encode_client_frame(0x8, &1000u16.to_be_bytes(), mask()));
             link.close();

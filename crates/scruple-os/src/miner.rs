@@ -93,6 +93,7 @@ impl Engine {
             flags & randomx_uefi::FLAG_HARD_AES != 0
         ));
         log("building RandomX cache (256 MB)");
+        crate::guard::feed();
         let Some(cache) = Cache::new(flags, &seed).or_else(|| {
             log("jit cache unavailable, falling back to the interpreter");
             self.flags &= !randomx_uefi::FLAG_JIT;

@@ -1,5 +1,21 @@
 use alloc::string::{String, ToString};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrashTest {
+    Panic(u64),
+    Hang(u64),
+}
+
+pub fn parse_crash_test(v: &str) -> Option<CrashTest> {
+    let (kind, secs) = v.split_once(':')?;
+    let secs: u64 = secs.trim().parse().ok()?;
+    match kind.trim() {
+        "panic" => Some(CrashTest::Panic(secs)),
+        "hang" => Some(CrashTest::Hang(secs)),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub pool_host: String,
@@ -16,6 +32,8 @@ pub struct Config {
     pub temp_max: i32,
     pub temp_crit: i32,
     pub fake_temp: Option<(i32, i32, u64)>,
+    pub watchdog_secs: u64,
+    pub crash_test: Option<CrashTest>,
     pub stop_after: u64,
 }
 
@@ -36,6 +54,8 @@ impl Default for Config {
             temp_max: 85,
             temp_crit: 95,
             fake_temp: None,
+            watchdog_secs: 120,
+            crash_test: None,
             stop_after: 0,
         }
     }
@@ -79,6 +99,13 @@ pub fn parse(text: &str) -> Result<Config, String> {
             "jit" => c.jit = !matches!(v, "0" | "false" | "no"),
             "thermal" => c.thermal = !matches!(v, "0" | "false" | "no"),
             "temp_max" => c.temp_max = v.parse().map_err(|_| alloc::format!("line {}: bad temp_max", n + 1))?,
+            "watchdog" => c.watchdog_secs = v.parse().map_err(|_| alloc::format!("line {}: bad watchdog seconds", n + 1))?,
+            "crash_test" => {
+                c.crash_test = Some(
+                    parse_crash_test(v)
+                        .ok_or_else(|| alloc::format!("line {}: crash_test is panic:SECS or hang:SECS", n + 1))?,
+                )
+            }
             "fake_temp" => {
                 let mut it = v.split(':');
                 let parse = |s: Option<&str>| s.and_then(|x| x.trim().parse::<i64>().ok());

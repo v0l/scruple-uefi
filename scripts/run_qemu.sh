@@ -30,6 +30,13 @@ full_mem=$FULL_MEM
 jit=${JIT:-true}
 stop_after=$ACCEPT
 EOF
+if [ -n "${CRASH_TEST:-}" ]; then
+    echo "crash_test=$CRASH_TEST" >> "$ESP/scruple.conf"
+    echo "watchdog=${WATCHDOG:-20}" >> "$ESP/scruple.conf"
+    NO_REBOOT=""
+else
+    NO_REBOOT="-no-reboot"
+fi
 if [ -n "${FAKE_TEMP:-}" ]; then
     echo "fake_temp=$FAKE_TEMP" >> "$ESP/scruple.conf"
     echo "temp_max=${TEMP_MAX:-85}" >> "$ESP/scruple.conf"
@@ -53,7 +60,7 @@ qemu-system-x86_64 \
     -drive if=pflash,format=raw,file="$ESP/vars.fd" \
     -drive format=raw,file=fat:rw:"$ESP" \
     -netdev user,id=n0 -device e1000,netdev=n0 \
-    -display none -serial stdio -monitor none -no-reboot > "$ESP/qemu.log" 2>&1 &
+    -display none -serial stdio -monitor none $NO_REBOOT > "$ESP/qemu.log" 2>&1 &
 QEMU_PID=$!
 
 for _ in $(seq 1 "$TIMEOUT"); do
@@ -78,6 +85,11 @@ if [ -n "${FAKE_TEMP:-}" ]; then
     grep "thermal:" <<< "$log" | head -20 || true
     grep -q "mining threads .* -> 0 of" <<< "$log"
     grep -qE "mining threads 0 -> [1-9]" <<< "$log"
+fi
+if [ -n "${EXPECT_RECOVERY:-}" ]; then
+    log=$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g' "$ESP/qemu.log")
+    grep -E "crash test|guard:|PANIC|rebooting" <<< "$log" | head -20 || true
+    grep -q "$EXPECT_RECOVERY" <<< "$log"
 fi
 if [ -n "${EXPECT_CONNECTIONS:-}" ]; then
     got=$(grep -c "^client connected" "$ESP/pool.log" || true)

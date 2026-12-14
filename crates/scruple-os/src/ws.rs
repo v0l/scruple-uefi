@@ -56,8 +56,11 @@ pub enum Frame {
     Text(String),
     Ping(Vec<u8>),
     Close,
+    Invalid,
     Other,
 }
+
+const MAX_FRAME_BYTES: usize = 1 << 20;
 
 pub fn decode_server_frame(buf: &mut Vec<u8>) -> Option<Frame> {
     if buf.len() < 2 {
@@ -78,6 +81,10 @@ pub fn decode_server_frame(buf: &mut Vec<u8>) -> Option<Frame> {
         }
         len = u64::from_be_bytes(buf[2..10].try_into().unwrap()) as usize;
         off = 10;
+    }
+    if len > MAX_FRAME_BYTES {
+        buf.clear();
+        return Some(Frame::Invalid);
     }
     if buf.len() < off + len {
         return None;

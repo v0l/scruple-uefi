@@ -1,0 +1,77 @@
+use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicU64, Ordering};
+use core::time::Duration;
+
+use alloc::string::String;
+use uefi::runtime::{self, ResetType, VariableAttributes, VariableVendor};
+use uefi::{boot, cstr16, guid, println, Status};
+
+const VENDOR: VariableVendor = VariableVendor(guid!("5c0f0000-6d69-6e65-7273-637275706c65"));
+const WATCHDOG_CODE: u64 = 0x5C0F_0001;
+const PANIC_READ_SECS: u64 = 10;
+
+static WATCHDOG_SECS: AtomicU64 = AtomicU64::new(0);
+
+fn attrs() -> VariableAttributes {
+    VariableAttributes::NON_VOLATILE | VariableAttributes::BOOTSERVICE_ACCESS | VariableAttributes::RUNTIME_ACCESS
+}
+
+fn write_state(value: &str) {
+    let _ = runtime::set_variable(cstr16!("ScrupleState"), &VENDOR, attrs(), value.as_bytes());
+}
+
+fn read_state() -> Option<String> {
+    let (data, _) = runtime::get_variable_boxed(cstr16!("ScrupleState"), &VENDOR).ok()?;
+    Some(String::from_utf8_lossy(&data).into_owned())
+}
+
+pub fn start(watchdog_secs: u64) {
+    WATCHDOG_SECS.store(watchdog_secs, Ordering::Relaxed);
+    match read_state().as_deref() {
+        None => println!("guard: first boot, no earlier run recorded"),
+        Some("clean") => println!("guard: previous run exited cleanly"),
+        Some("running") => println!("guard: previous run did not finish cleanly (watchdog reset or power loss)"),
+        Some(s) if s.starts_with("panic") => println!("guard: previous run ended in a panic: {}", &s[5..].trim_start_matches(':')),
+        Some(other) => println!("guard: previous run state {other}"),
+    }
+    write_state("running");
+    feed();
+    if watchdog_secs > 0 {
+        println!("guard: watchdog armed for {watchdog_secs} s");
+    }
+}
+
+pub fn feed() {
+    let secs = WATCHDOG_SECS.load(Ordering::Relaxed);
+    let _ = boot::set_watchdog_timer(secs as usize, WATCHDOG_CODE, None);
+}
+
+pub fn mark_clean_exit() {
+    write_state("clean");
+}
+
+pub fn crash_test_already_fired() -> bool {
+    runtime::get_variable_boxed(cstr16!("ScrupleCrashTest"), &VENDOR).is_ok()
+}
+
+pub fn mark_crash_test_fired() {
+    let _ = runtime::set_variable(cstr16!("ScrupleCrashTest"), &VENDOR, attrs(), b"1");
+}
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+    println!("[PANIC]: {info}");
+    let mut summary = String::from("panic:");
+    if let Some(loc) = info.location() {
+        summary.push_str(loc.file());
+        summary.push(':');
+        summary.push_str(&alloc::format!("{}", loc.line()));
+    }
+    write_state(&summary);
+    println!("rebooting in {PANIC_READ_SECS} seconds");
+    boot::stall(Duration::from_secs(PANIC_READ_SECS));
+    runtime::reset(ResetType::COLD, Status::ABORTED, None);
+    loop {
+        unsafe { core::arch::asm!("hlt", options(nomem, nostack)) };
+    }
+}

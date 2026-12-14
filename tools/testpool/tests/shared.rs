@@ -70,6 +70,24 @@ fn websocket_frame_roundtrip() {
 }
 
 #[test]
+fn oversized_frame_length_is_rejected_without_panicking() {
+    for announced in [u64::MAX, u64::MAX - 1, u64::MAX - 9, 1 << 40, 5_000_000] {
+        let mut buf = alloc::vec![0x81u8, 127];
+        buf.extend_from_slice(&announced.to_be_bytes());
+        buf.extend_from_slice(b"xx");
+        assert!(matches!(ws::decode_server_frame(&mut buf), Some(ws::Frame::Invalid)), "announced {announced}");
+    }
+}
+
+#[test]
+fn partial_frames_wait_for_more_bytes() {
+    let mut buf = alloc::vec![0x81u8, 5, b'h', b'e'];
+    assert!(ws::decode_server_frame(&mut buf).is_none());
+    buf.extend_from_slice(b"llo");
+    assert!(matches!(ws::decode_server_frame(&mut buf), Some(ws::Frame::Text(t)) if t == "hello"));
+}
+
+#[test]
 fn share_target_math_matches_scruple() {
     use scruple::pow::{effective_share_target, U256};
     for (diff, bits) in [(1u64, 0x2000ffffu32), (3, 0x2000ffff), (1000, 0x1f0fffff), (u64::MAX, 0x1d00ffff)] {
