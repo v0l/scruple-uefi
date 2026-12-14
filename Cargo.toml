@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/randomx-nostd", "crates/randomx-uefi"]
+members = [".", "crates/randomx-uefi"]
 exclude = ["testpool"]
 
 [package]
