@@ -12,6 +12,7 @@ use scruple::types::BlockHeader;
 use tungstenite::{accept, Message};
 
 const SHARE_DIFFICULTY: u64 = 3;
+const RAISED_DIFFICULTY: u64 = 40;
 const TARGET_BITS: u32 = 0x2000_ffff;
 const NONCE_RANGE: u64 = 1 << 32;
 
@@ -46,7 +47,7 @@ fn send<S: std::io::Read + std::io::Write>(ws: &mut tungstenite::WebSocket<S>, m
     ws.send(Message::Text(serde_json::to_string(msg).unwrap())).unwrap();
 }
 
-fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &mut RandomXEngine, drop_after: u64) {
+fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &mut RandomXEngine, drop_after: u64, raise_after: u64) {
     let mut ws = match accept(stream) {
         Ok(ws) => ws,
         Err(e) => {
@@ -58,6 +59,8 @@ fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &
     let header = template(1);
     let mut accepted = 0u64;
     let mut rejected = 0u64;
+    let mut difficulty = SHARE_DIFFICULTY;
+    let mut above_target = 0u64;
     loop {
         let raw = match ws.read() {
             Ok(Message::Text(t)) => t,
@@ -97,8 +100,12 @@ fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &
                 let mut h = header.clone();
                 h.nonce = nonce;
                 let hash = engine.hash_header(seed, &h).unwrap();
-                let target: U256 = effective_share_target(SHARE_DIFFICULTY, TARGET_BITS).unwrap();
-                let valid = U256::from_be_bytes(&hash) <= target && hex::encode(hash) == hash_hex && job_id == "j-1";
+                let target: U256 = effective_share_target(difficulty, TARGET_BITS).unwrap();
+                let meets = U256::from_be_bytes(&hash) <= target;
+                let valid = meets && hex::encode(hash) == hash_hex && job_id == "j-1";
+                if !meets {
+                    above_target += 1;
+                }
                 if valid {
                     accepted += 1;
                 } else {
@@ -115,14 +122,22 @@ fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &
                         req_id,
                         accepted: valid,
                         block_found: false,
-                        share_difficulty: Some(SHARE_DIFFICULTY),
+                        share_difficulty: Some(difficulty),
                         pending_grains: None,
                         paid_grains: None,
                         accepted_shares: Some(accepted),
                         rejected_shares: Some(rejected),
-                        reason: if valid { None } else { Some("invalid share".into()) },
+                        reason: if valid { None } else { Some("low difficulty share (above target)".into()) },
                     },
                 );
+                if raise_after > 0 && difficulty == SHARE_DIFFICULTY && accepted >= raise_after {
+                    difficulty = RAISED_DIFFICULTY;
+                    println!("RAISING difficulty to {difficulty}");
+                    send(&mut ws, &PoolServerMsg::SetDifficulty { share_difficulty: difficulty });
+                }
+                if difficulty == RAISED_DIFFICULTY {
+                    println!("ABOVE_TARGET_SINCE_RAISE {above_target}");
+                }
             }
             PoolClientMsg::Ping { ts, reported_hps } => {
                 println!("ping reported_hps={reported_hps}");
@@ -162,6 +177,7 @@ fn main() {
     };
     let seed = [0x42u8; 32];
     let drop_after: u64 = std::env::var("DROP_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let raise_after: u64 = std::env::var("RAISE_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let _ = Decoder::new(&[]);
     let listener = TcpListener::bind(&bind).unwrap();
     println!("testpool listening on {}://{bind}", if tls.is_some() { "wss" } else { "ws" });
@@ -172,9 +188,9 @@ fn main() {
         match &tls {
             Some(cfg) => {
                 let conn = ServerConnection::new(cfg.clone()).unwrap();
-                serve(StreamOwned::new(conn, stream), seed, &mut engine, drop_after);
+                serve(StreamOwned::new(conn, stream), seed, &mut engine, drop_after, raise_after);
             }
-            None => serve(stream, seed, &mut engine, drop_after),
+            None => serve(stream, seed, &mut engine, drop_after, raise_after),
         }
     }
 }

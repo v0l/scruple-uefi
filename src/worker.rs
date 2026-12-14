@@ -157,6 +157,16 @@ pub fn publish_job(job: JobData) -> u64 {
     gen
 }
 
+pub fn set_share_target(target: [u8; 32]) {
+    pause_and_wait();
+    unsafe {
+        if let Some(job) = (*G.job.get()).as_mut() {
+            job.share_target = target;
+        }
+    }
+    G.mode.store(MODE_MINE, Ordering::SeqCst);
+}
+
 pub fn pause() {
     pause_and_wait();
 }

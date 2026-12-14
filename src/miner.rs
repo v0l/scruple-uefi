@@ -20,6 +20,10 @@ pub struct Job {
     pub nonce_end: u64,
 }
 
+pub fn target_for_difficulty(difficulty: u64, header: &[u8; HEADER_LEN]) -> Option<U256> {
+    effective_share_target(difficulty.max(1), target_bits(header))
+}
+
 pub struct Hit {
     pub nonce: u64,
     pub hash: [u8; 32],
@@ -38,6 +42,7 @@ pub struct Engine {
     full_mem: bool,
     gen: u64,
     job_id: String,
+    target: [u8; 32],
 }
 
 impl Engine {
@@ -52,6 +57,7 @@ impl Engine {
             full_mem,
             gen: 0,
             job_id: String::new(),
+            target: [0; 32],
         }
     }
 
@@ -112,6 +118,7 @@ impl Engine {
     pub fn start_job(&mut self, job: &Job, log: impl FnMut(&str)) {
         self.ensure_seed(job.seed, log);
         self.job_id = job.job_id.clone();
+        self.target = job.share_target;
         self.gen = worker::publish_job(worker::JobData {
             header: job.header,
             share_target: job.share_target,
@@ -124,9 +131,17 @@ impl Engine {
         &self.job_id
     }
 
+    pub fn retarget(&mut self, target: [u8; 32]) {
+        if self.job_id.is_empty() {
+            return;
+        }
+        self.target = target;
+        worker::set_share_target(target);
+    }
+
     pub fn poll_hit(&mut self) -> Option<Hit> {
         while let Some(h) = worker::take_hit() {
-            if h.gen == self.gen {
+            if h.gen == self.gen && h.hash <= self.target {
                 return Some(Hit { nonce: h.nonce, hash: h.hash });
             }
         }

@@ -231,6 +231,7 @@ fn main() -> Status {
     let mut reconnects = 0u64;
     let mut lease: Option<smoltcp::wire::Ipv4Cidr> = None;
     let mut fail: Option<String> = None;
+    let mut current_header: Option<[u8; miner::HEADER_LEN]> = None;
 
     macro_rules! set_phase {
         ($p:expr) => {{
@@ -249,6 +250,7 @@ fn main() -> Status {
             link = link::Link::plain();
             rx.clear();
             engine.pause();
+            current_header = None;
             dns_query = None;
             reconnects += 1;
             let delay = backoff.next_delay_ms(tsc());
@@ -434,11 +436,20 @@ fn main() -> Status {
                     Ok(ServerMsg::Job { job, height, clean }) => {
                         println!("job {} h={height} clean={clean} nonces {}..={}", job.job_id, job.nonce_start, job.nonce_end);
                         engine.start_job(&job, |m| println!("{m}"));
+                        current_header = Some(job.header);
                         last_rx = now();
                         rate_t0 = tsc();
                         rate_h0 = engine.hashes();
                     }
-                    Ok(ServerMsg::SetDifficulty(d)) => println!("pool set share difficulty {d}"),
+                    Ok(ServerMsg::SetDifficulty(d)) => {
+                        match current_header.and_then(|h| miner::target_for_difficulty(d, &h)) {
+                            Some(target) if d > 0 => {
+                                engine.retarget(target);
+                                println!("pool set share difficulty {d}");
+                            }
+                            _ => println!("ignored set_difficulty {d}"),
+                        }
+                    }
                     Ok(ServerMsg::Pong) => {}
                     Ok(ServerMsg::ShareAck { accepted: ok, block_found, reason }) => {
                         if ok {
