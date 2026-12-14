@@ -1,0 +1,176 @@
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use randomx_nostd::{Cache, DatasetRef, Vm};
+
+pub use crate::miner_math::{bits_to_target, effective_share_target, U256};
+use crate::worker;
+
+pub const HEADER_LEN: usize = 85;
+pub const NONCE_OFFSET: usize = 77;
+const TARGET_BITS_OFFSET: usize = 73;
+
+pub struct Job {
+    pub job_id: String,
+    pub header: [u8; HEADER_LEN],
+    pub seed: [u8; 32],
+    pub share_target: U256,
+    pub nonce_start: u64,
+    pub nonce_end: u64,
+}
+
+pub struct Hit {
+    pub nonce: u64,
+    pub hash: [u8; 32],
+}
+
+pub fn target_bits(header: &[u8; HEADER_LEN]) -> u32 {
+    u32::from_le_bytes(header[TARGET_BITS_OFFSET..TARGET_BITS_OFFSET + 4].try_into().unwrap())
+}
+
+pub struct Engine {
+    vms: Vec<Box<Vm<'static>>>,
+    dataset: Option<Vec<u64>>,
+    cache: Option<Box<Cache>>,
+    seed: Option<[u8; 32]>,
+    workers: usize,
+    full_mem: bool,
+    gen: u64,
+    job_id: String,
+}
+
+impl Engine {
+    pub fn new(workers: usize, full_mem: bool) -> Self {
+        worker::set_total(workers);
+        Self {
+            vms: Vec::new(),
+            dataset: None,
+            cache: None,
+            seed: None,
+            workers: worker::total(),
+            full_mem,
+            gen: 0,
+            job_id: String::new(),
+        }
+    }
+
+    pub fn workers(&self) -> usize {
+        self.workers
+    }
+
+    pub fn is_full_mem(&self) -> bool {
+        self.dataset.is_some()
+    }
+
+    pub fn ensure_seed(&mut self, seed: [u8; 32], mut log: impl FnMut(&str)) {
+        if self.seed == Some(seed) {
+            return;
+        }
+        worker::clear_vms();
+        self.vms.clear();
+        self.dataset = None;
+        self.cache = None;
+        log("building RandomX cache (256 MB)");
+        let cache = Box::new(Cache::new(&seed));
+        let cache_ref: &'static Cache = unsafe { &*(&*cache as *const Cache) };
+        let mut mem: Option<Vec<u64>> = None;
+        if self.full_mem {
+            let words = (randomx_nostd::config::DATASET_SIZE / 8) as usize;
+            let mut v: Vec<u64> = Vec::new();
+            if v.try_reserve_exact(words).is_ok() {
+                v.resize(words, 0);
+                log("building RandomX dataset (2 GB) on all cores");
+                let mut last = 0;
+                worker::init_dataset(cache_ref, &mut v, |pct| {
+                    if pct >= last + 25 {
+                        last = pct;
+                        log("dataset progress");
+                    }
+                });
+                mem = Some(v);
+            } else {
+                log("not enough memory for the 2 GB dataset, using light mode");
+            }
+        }
+        for _ in 0..self.workers {
+            let vm = match &mem {
+                Some(v) => {
+                    let r: &'static [u64] = unsafe { core::slice::from_raw_parts(v.as_ptr(), v.len()) };
+                    Vm::new(DatasetRef::Full(r))
+                }
+                None => Vm::new(DatasetRef::Light(cache_ref)),
+            };
+            self.vms.push(Box::new(vm));
+        }
+        worker::install_vms(&mut self.vms);
+        self.dataset = mem;
+        self.cache = Some(cache);
+        self.seed = Some(seed);
+    }
+
+    pub fn start_job(&mut self, job: &Job, log: impl FnMut(&str)) {
+        self.ensure_seed(job.seed, log);
+        self.job_id = job.job_id.clone();
+        self.gen = worker::publish_job(worker::JobData {
+            header: job.header,
+            share_target: job.share_target,
+            nonce_start: job.nonce_start,
+            nonce_end: job.nonce_end,
+        });
+    }
+
+    pub fn current_job_id(&self) -> &str {
+        &self.job_id
+    }
+
+    pub fn poll_hit(&mut self) -> Option<Hit> {
+        while let Some(h) = worker::take_hit() {
+            if h.gen == self.gen {
+                return Some(Hit { nonce: h.nonce, hash: h.hash });
+            }
+        }
+        None
+    }
+
+    pub fn hashes(&self) -> u64 {
+        worker::total_hashes()
+    }
+
+    pub fn bsp_slice(&self, state: &mut worker::WorkerState, budget: u64) {
+        worker::mine(state, budget);
+    }
+    pub fn stop(&mut self) {
+        worker::quit();
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        worker::clear_vms();
+    }
+}
+
+pub fn hex_encode(bytes: &[u8]) -> String {
+    const D: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push(D[(b >> 4) as usize] as char);
+        s.push(D[(b & 15) as usize] as char);
+    }
+    s
+}
+
+pub fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    s.as_bytes()
+        .chunks(2)
+        .map(|p| {
+            let hi = (p[0] as char).to_digit(16)?;
+            let lo = (p[1] as char).to_digit(16)?;
+            Some((hi * 16 + lo) as u8)
+        })
+        .collect()
+}

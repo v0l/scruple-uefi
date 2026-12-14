@@ -1,0 +1,175 @@
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::time::Duration;
+
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use scruple::codec::Decoder;
+use scruple::pool::{PoolClientMsg, PoolServerMsg, PROTOCOL_VERSION};
+use scruple::pow::{effective_share_target, RandomXEngine, U256};
+use scruple::types::BlockHeader;
+use tungstenite::{accept, Message};
+
+const SHARE_DIFFICULTY: u64 = 3;
+const TARGET_BITS: u32 = 0x2000_ffff;
+const NONCE_RANGE: u64 = 1 << 32;
+
+fn template(job_no: u64) -> BlockHeader {
+    BlockHeader {
+        version: 1,
+        prev_hash: [job_no as u8; 32],
+        merkle_root: [0xab; 32],
+        timestamp: 1_700_000_000 + job_no,
+        target_bits: TARGET_BITS,
+        nonce: 0,
+    }
+}
+
+fn job_msg(job_no: u64, header: &BlockHeader, seed: [u8; 32], slice: u64) -> PoolServerMsg {
+    let target = effective_share_target(SHARE_DIFFICULTY, header.target_bits).unwrap();
+    PoolServerMsg::Job {
+        job_id: format!("j-{job_no}"),
+        height: 100 + job_no,
+        header_hex: hex::encode(header.to_bytes()),
+        seed_hash: hex::encode(seed),
+        network_target_bits: Some(header.target_bits),
+        share_target_hex: hex::encode(target.to_be_bytes()),
+        share_difficulty: SHARE_DIFFICULTY,
+        nonce_start: slice * NONCE_RANGE,
+        nonce_end: (slice + 1) * NONCE_RANGE - 1,
+        clean_jobs: true,
+    }
+}
+
+fn send<S: std::io::Read + std::io::Write>(ws: &mut tungstenite::WebSocket<S>, msg: &PoolServerMsg) {
+    ws.send(Message::Text(serde_json::to_string(msg).unwrap())).unwrap();
+}
+
+fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &mut RandomXEngine) {
+    let mut ws = match accept(stream) {
+        Ok(ws) => ws,
+        Err(e) => {
+            println!("handshake failed: {e}");
+            return;
+        }
+    };
+    println!("client connected");
+    let header = template(1);
+    let mut accepted = 0u64;
+    let mut rejected = 0u64;
+    loop {
+        let raw = match ws.read() {
+            Ok(Message::Text(t)) => t,
+            Ok(Message::Close(_)) | Err(_) => {
+                println!("client closed accepted={accepted} rejected={rejected}");
+                return;
+            }
+            Ok(_) => continue,
+        };
+        let msg: PoolClientMsg = match serde_json::from_str(&raw) {
+            Ok(m) => m,
+            Err(e) => {
+                println!("bad client frame {e}");
+                continue;
+            }
+        };
+        match msg {
+            PoolClientMsg::Hello { protocol, address, worker, agent, .. } => {
+                println!("hello proto={protocol} addr={address} worker={worker} agent={agent}");
+                assert_eq!(protocol, PROTOCOL_VERSION);
+                send(
+                    &mut ws,
+                    &PoolServerMsg::Welcome {
+                        protocol: PROTOCOL_VERSION.into(),
+                        pool_name: "testpool".into(),
+                        network: "devnet".into(),
+                        fee_bps: 0,
+                        maturity: 6,
+                        min_payout_grains: 0,
+                        worker_id: "w-1".into(),
+                        share_difficulty: SHARE_DIFFICULTY,
+                    },
+                );
+                send(&mut ws, &job_msg(1, &header, seed, 0));
+            }
+            PoolClientMsg::Submit { req_id, job_id, nonce, hash_hex, .. } => {
+                let mut h = header.clone();
+                h.nonce = nonce;
+                let hash = engine.hash_header(seed, &h).unwrap();
+                let target: U256 = effective_share_target(SHARE_DIFFICULTY, TARGET_BITS).unwrap();
+                let valid = U256::from_be_bytes(&hash) <= target && hex::encode(hash) == hash_hex && job_id == "j-1";
+                if valid {
+                    accepted += 1;
+                } else {
+                    rejected += 1;
+                }
+                println!("share nonce={nonce} {}", if valid { "ACCEPTED" } else { "REJECTED" });
+                send(
+                    &mut ws,
+                    &PoolServerMsg::ShareAck {
+                        req_id,
+                        accepted: valid,
+                        block_found: false,
+                        share_difficulty: Some(SHARE_DIFFICULTY),
+                        pending_grains: None,
+                        paid_grains: None,
+                        accepted_shares: Some(accepted),
+                        rejected_shares: Some(rejected),
+                        reason: if valid { None } else { Some("invalid share".into()) },
+                    },
+                );
+            }
+            PoolClientMsg::Ping { ts, reported_hps } => {
+                println!("ping reported_hps={reported_hps}");
+                send(&mut ws, &PoolServerMsg::Pong { ts, pool_hps: Some(reported_hps), workers: Some(1), pending_grains: None });
+            }
+        }
+    }
+}
+
+fn tls_config(ca_out: &str, host: &str) -> Arc<ServerConfig> {
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.distinguished_name.push(DnType::CommonName, "poc test ca");
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(ca_params, ca_key);
+    let leaf_key = KeyPair::generate().unwrap();
+    let leaf_params = CertificateParams::new(vec![host.to_string()]).unwrap();
+    let leaf = leaf_params.signed_by(&leaf_key, &issuer).unwrap();
+    std::fs::write(ca_out, ca_cert.der().as_ref()).unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
+    Arc::new(
+        ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![leaf.der().clone()], key)
+            .unwrap(),
+    )
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let bind = args.next().unwrap_or_else(|| "0.0.0.0:9090".into());
+    let tls = match (args.next(), args.next()) {
+        (Some(ca_out), Some(host)) => Some(tls_config(&ca_out, &host)),
+        _ => None,
+    };
+    let seed = [0x42u8; 32];
+    let _ = Decoder::new(&[]);
+    let listener = TcpListener::bind(&bind).unwrap();
+    println!("testpool listening on {}://{bind}", if tls.is_some() { "wss" } else { "ws" });
+    let mut engine = RandomXEngine::new();
+    for stream in listener.incoming() {
+        let stream = stream.unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(600))).ok();
+        match &tls {
+            Some(cfg) => {
+                let conn = ServerConnection::new(cfg.clone()).unwrap();
+                serve(StreamOwned::new(conn, stream), seed, &mut engine);
+            }
+            None => serve(stream, seed, &mut engine),
+        }
+    }
+}

@@ -1,0 +1,20 @@
+#!/bin/bash
+set -uo pipefail
+cd "$(dirname "$0")"
+
+run() {
+    local name=$1; shift
+    if env "$@" ./run_qemu.sh > "/tmp/scruple-os-matrix-$name.log" 2>&1; then
+        echo "PASS $name: $(grep -o 'SELFTEST OK.*' "/tmp/scruple-os-matrix-$name.log" | tail -1)"
+    else
+        echo "FAIL $name (see /tmp/scruple-os-matrix-$name.log)"
+        FAILED=1
+    fi
+}
+
+FAILED=0
+run ws-1core CPUS=1 ACCEPT=3
+run ws-4core CPUS=4 ACCEPT=8
+run wss-2core TLS=1 CPUS=2 ACCEPT=3
+run full-8core CPUS=8 MEM=8192 FULL_MEM=true ACCEPT=20 TIMEOUT=500
+exit $FAILED

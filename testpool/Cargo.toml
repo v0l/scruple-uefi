@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "testpool"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+scruple = { git = "https://github.com/scruple-money/scruple", branch = "master" }
+rcgen = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+serde_json = "1"
+hex = "0.4"
+base64 = "0.22"
+sha1 = "0.10"

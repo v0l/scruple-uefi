@@ -1,0 +1,71 @@
+#![allow(dead_code)]
+
+extern crate alloc;
+
+#[path = "../../src/conf.rs"]
+mod conf;
+
+#[path = "../../src/ws.rs"]
+mod ws;
+
+#[path = "../../src/miner_math.rs"]
+mod miner_math;
+
+#[test]
+fn parses_full_config() {
+    let c = conf::parse("# c\npool = ws://pool.example:9443\npath=/ws\naddress=xsl1abc\nworker=rig\nthreads=4\nfull_mem=true\nstop_after=3\n").unwrap();
+    assert_eq!(c.pool_host, "pool.example");
+    assert_eq!(c.pool_port, 9443);
+    assert_eq!(c.ws_path, "/ws");
+    assert_eq!(c.address, "xsl1abc");
+    assert_eq!(c.worker, "rig");
+    assert_eq!(c.threads, 4);
+    assert!(c.full_mem);
+    assert_eq!(c.stop_after, 3);
+}
+
+#[test]
+fn empty_file_is_rejected_for_missing_address() {\n    assert!(conf::parse("").is_err());\n}\n\n#[test]\nfn defaults_apply_when_only_address_is_given() {\n    let c = conf::parse("address=xsl1abc").unwrap();\n    assert_eq!(c.worker, "scruple-os");\n    assert_eq!(c.pool_port, 9090);\n    assert!(c.address == "xsl1abc");\n}
+
+#[test]
+fn rejects_bad_lines() {
+    assert!(conf::parse("pool=host:notaport").is_err());
+    assert!(conf::parse("bogus=1").is_err());
+    assert!(conf::parse("no equals sign").is_err());
+    assert!(conf::parse("address=").is_err());
+}
+
+#[test]
+fn websocket_accept_matches_rfc6455_example() {
+    assert_eq!(ws::accept_for("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+}
+
+#[test]
+fn websocket_frame_roundtrip() {
+    let payload = b"{\"type\":\"ping\"}";
+    let mut raw = ws::encode_client_frame(1, payload, [1, 2, 3, 4]);
+    assert_eq!(raw[0], 0x81);
+    assert_eq!(raw[1] & 0x80, 0x80);
+    let mask = [raw[2], raw[3], raw[4], raw[5]];
+    let body: alloc::vec::Vec<u8> = raw[6..].iter().enumerate().map(|(i, b)| b ^ mask[i % 4]).collect();
+    assert_eq!(body, payload);
+    let mut server = alloc::vec![0x81u8, payload.len() as u8];
+    server.extend_from_slice(payload);
+    match ws::decode_server_frame(&mut server) {
+        Some(ws::Frame::Text(t)) => assert_eq!(t.as_bytes(), payload),
+        _ => panic!("expected text frame"),
+    }
+    assert!(server.is_empty());
+    raw.clear();
+}
+
+#[test]
+fn share_target_math_matches_scruple() {
+    use scruple::pow::{effective_share_target, U256};
+    for (diff, bits) in [(1u64, 0x2000ffffu32), (3, 0x2000ffff), (1000, 0x1f0fffff), (u64::MAX, 0x1d00ffff)] {
+        let want = effective_share_target(diff, bits).unwrap().to_be_bytes();
+        let got = miner_math::effective_share_target(diff, bits).unwrap();
+        assert_eq!(got, want, "diff {diff} bits {bits:#x}");
+        let _ = U256::ONE;
+    }
+}

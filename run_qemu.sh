@@ -1,0 +1,63 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+ACCEPT=${ACCEPT:-3}
+TIMEOUT=${TIMEOUT:-300}
+ACCEL=${ACCEL:-kvm}
+CPUS=${CPUS:-1}
+MEM=${MEM:-2048}
+FULL_MEM=${FULL_MEM:-false}
+THREADS=${THREADS:-0}
+
+cargo build --release
+EFI=target/x86_64-uefi-sse/release/scruple-os.efi
+
+(cd testpool && cargo +stable build --release --target x86_64-unknown-linux-gnu \
+    --config 'unstable.build-std=[]' --config 'build.target="x86_64-unknown-linux-gnu"')
+POOL=testpool/target/x86_64-unknown-linux-gnu/release/testpool
+
+ESP=$(mktemp -d)
+trap 'kill ${POOL_PID:-0} ${QEMU_PID:-0} 2>/dev/null || true; rm -rf "$ESP"' EXIT
+mkdir -p "$ESP/EFI/BOOT"
+cp "$EFI" "$ESP/EFI/BOOT/BOOTX64.EFI"
+cat > "$ESP/scruple.conf" <<EOF
+pool=${POOL_ADDR:-10.0.2.2:9090}
+address=dxsl1selftest
+worker=selftest
+threads=$THREADS
+full_mem=$FULL_MEM
+stop_after=$ACCEPT
+EOF
+cp /usr/share/OVMF/OVMF_VARS_4M.fd "$ESP/vars.fd"
+
+if [ "${TLS:-0}" = "1" ]; then
+    "$POOL" 0.0.0.0:9090 "$ESP/pool-ca.der" pool.test > "$ESP/pool.log" 2>&1 &
+    sed -i 's#^pool=.*#pool=wss://10.0.2.2:9090#' "$ESP/scruple.conf"
+    echo "sni=${SNI:-pool.test}" >> "$ESP/scruple.conf"
+else
+    "$POOL" 0.0.0.0:9090 > "$ESP/pool.log" 2>&1 &
+fi
+POOL_PID=$!
+sleep 1
+
+qemu-system-x86_64 \
+    -machine q35 -cpu host -smp "$CPUS" -m "$MEM" -accel "$ACCEL" \
+    -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+    -drive if=pflash,format=raw,file="$ESP/vars.fd" \
+    -drive format=raw,file=fat:rw:"$ESP" \
+    -netdev user,id=n0 -device e1000,netdev=n0 \
+    -display none -serial stdio -monitor none -no-reboot > "$ESP/qemu.log" 2>&1 &
+QEMU_PID=$!
+
+for _ in $(seq 1 "$TIMEOUT"); do
+    if ! kill -0 $QEMU_PID 2>/dev/null; then break; fi
+    if grep -q "SELFTEST OK" "$ESP/qemu.log" 2>/dev/null; then break; fi
+    sleep 1
+done
+
+echo "=== guest console ==="
+sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g' "$ESP/qemu.log" | grep -v '^\s*$' | tail -400
+echo "=== pool log ==="
+cat "$ESP/pool.log"
+grep -q "SELFTEST OK" "$ESP/qemu.log"
