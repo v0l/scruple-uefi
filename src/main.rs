@@ -186,11 +186,15 @@ fn main() -> Status {
     let workers = start_aps(cfg.threads);
     println!("randomx: ran {} static constructors", randomx_uefi::run_static_constructors());
     let base_flags = randomx_uefi::recommended_flags() & !randomx_uefi::FLAG_JIT;
+    println!("step: interpreter selftest");
     let _ = randomx_uefi::selftest(base_flags, |m| println!("{m}"));
     if cfg.jit {
+        println!("step: jit selftest");
         let _ = randomx_uefi::selftest(base_flags | randomx_uefi::FLAG_JIT, |m| println!("{m}"));
     }
+    println!("step: creating engine");
     let mut engine = miner::Engine::new(workers, cfg.full_mem, cfg.jit);
+    println!("step: starting network");
     let mut bsp = worker::WorkerState::new(0);
 
     let mut net_cfg = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
@@ -224,6 +228,7 @@ fn main() -> Status {
     let mut accepted = 0u64;
     let mut rejected = 0u64;
     let mut last_report = now();
+    let mut last_wait_note = now();
     let mut hps = 0u64;
     let mut rate_t0 = tsc();
     let mut rate_h0 = 0u64;
@@ -249,6 +254,14 @@ fn main() -> Status {
     loop {
         let t = now();
         iface.poll(t, &mut dev, &mut sockets);
+
+        if lease.is_none() && (t - last_wait_note).total_millis() >= 5_000 {
+            last_wait_note = t;
+            println!(
+                "waiting for DHCP lease, ethernet link {}",
+                if dev.media_present() { "up" } else { "DOWN, check the cable and switch port" }
+            );
+        }
 
         if let Some(reason) = fail.take() {
             println!("session: {reason}");

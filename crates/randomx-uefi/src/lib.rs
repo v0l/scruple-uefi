@@ -291,14 +291,17 @@ pub fn selftest(flags: u32, mut log: impl FnMut(&str)) -> bool {
         log(&alloc::format!("selftest cache words flags {flags:#x}: {} {w0:016x} {w1:016x} {w2:016x}", if ok { "ok" } else { "MISMATCH" }));
     }
     for (i, (key, input, want)) in VECTORS.iter().enumerate() {
+        log(&alloc::format!("selftest {i}: building cache, flags {flags:#x}"));
         let Some(cache) = Cache::new(flags, key) else {
             log("selftest: cache allocation failed");
             return false;
         };
+        log(&alloc::format!("selftest {i}: creating vm"));
         let Some(mut vm) = Vm::light(flags, &cache) else {
             log("selftest: vm creation failed");
             return false;
         };
+        log(&alloc::format!("selftest {i}: hashing"));
         let got = to_hex(&vm.hash(input));
         let ok = got == *want;
         all_ok &= ok;
