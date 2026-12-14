@@ -30,6 +30,11 @@ full_mem=$FULL_MEM
 jit=${JIT:-true}
 stop_after=$ACCEPT
 EOF
+if [ -n "${FAKE_TEMP:-}" ]; then
+    echo "fake_temp=$FAKE_TEMP" >> "$ESP/scruple.conf"
+    echo "temp_max=${TEMP_MAX:-85}" >> "$ESP/scruple.conf"
+    echo "temp_crit=${TEMP_CRIT:-95}" >> "$ESP/scruple.conf"
+fi
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$ESP/vars.fd"
 
 if [ "${TLS:-0}" = "1" ]; then
@@ -67,6 +72,12 @@ if [ -n "${MAX_ABOVE_TARGET:-}" ]; then
     echo "shares above the raised target: ${above:-none} (max allowed $MAX_ABOVE_TARGET)"
     grep -q "RAISING difficulty" "$ESP/pool.log"
     [ -n "$above" ] && [ "$above" -le "$MAX_ABOVE_TARGET" ]
+fi
+if [ -n "${FAKE_TEMP:-}" ]; then
+    log=$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g' "$ESP/qemu.log")
+    grep "thermal:" <<< "$log" | head -20 || true
+    grep -q "mining threads .* -> 0 of" <<< "$log"
+    grep -qE "mining threads 0 -> [1-9]" <<< "$log"
 fi
 if [ -n "${EXPECT_CONNECTIONS:-}" ]; then
     got=$(grep -c "^client connected" "$ESP/pool.log" || true)

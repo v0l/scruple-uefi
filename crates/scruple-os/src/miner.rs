@@ -16,6 +16,7 @@ pub struct Job {
     pub header: [u8; HEADER_LEN],
     pub seed: [u8; 32],
     pub share_target: U256,
+    pub share_difficulty: u64,
     pub nonce_start: u64,
     pub nonce_end: u64,
 }

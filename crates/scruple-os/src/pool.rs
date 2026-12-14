@@ -41,7 +41,7 @@ pub enum ServerMsg {
     Welcome { pool_name: String, network: String },
     Job { job: Job, height: u64, clean: bool },
     SetDifficulty(u64),
-    ShareAck { accepted: bool, block_found: bool, reason: Option<String> },
+    ShareAck { accepted: bool, block_found: bool, reason: Option<String>, share_difficulty: Option<u64> },
     Pong,
     Error(String),
     Ignored,
@@ -72,6 +72,7 @@ pub fn parse(text: &str) -> Result<ServerMsg, String> {
             accepted: v["accepted"].as_bool().unwrap_or(false),
             block_found: v["block_found"].as_bool().unwrap_or(false),
             reason: v["reason"].as_str().map(String::from),
+            share_difficulty: v["share_difficulty"].as_u64().filter(|d| *d > 0),
         }),
         "pong" => Ok(ServerMsg::Pong),
         "error" => Ok(ServerMsg::Error(format!(
@@ -128,6 +129,7 @@ fn parse_job(v: &Value) -> Result<Job, String> {
         header,
         seed,
         share_target,
+        share_difficulty,
         nonce_start,
         nonce_end,
     })

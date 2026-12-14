@@ -11,6 +11,8 @@ mod miner_math;
 mod net;
 mod pool;
 mod retry;
+mod sensors;
+mod thermal;
 mod tls;
 mod worker;
 mod ws;
@@ -195,6 +197,28 @@ fn main() -> Status {
     println!("step: creating engine");
     let mut engine = miner::Engine::new(workers, cfg.full_mem, cfg.jit);
     println!("step: starting network");
+    let sensor = if cfg.thermal {
+        match sensors::Sensor::detect() {
+            Ok(s) => {
+                println!("thermal: {} reads {:?} mC, limit {} C, stop at {} C", s.name(), s.read_millicelsius(), cfg.temp_max, cfg.temp_crit);
+                Some(s)
+            }
+            Err(why) => {
+                println!("thermal: no sensor ({why}), mining without a temperature limit");
+                None
+            }
+        }
+    } else {
+        println!("thermal: disabled in config");
+        None
+    };
+    let mut heat = thermal::Controller::new(workers, cfg.temp_max, cfg.temp_crit);
+    let fake_t0 = tsc();
+    if cfg.fake_temp.is_some() {
+        println!("thermal: SIMULATED temperature ramp for testing");
+    }
+    let mut last_heat = now();
+    let mut temp_mc: Option<i32> = None;
     let mut bsp = worker::WorkerState::new(0);
 
     let mut net_cfg = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
@@ -243,6 +267,7 @@ fn main() -> Status {
     let mut lease: Option<smoltcp::wire::Ipv4Cidr> = None;
     let mut fail: Option<String> = None;
     let mut current_header: Option<[u8; miner::HEADER_LEN]> = None;
+    let mut current_diff: u64 = 0;
 
     macro_rules! set_phase {
         ($p:expr) => {{
@@ -270,6 +295,7 @@ fn main() -> Status {
             rx.clear();
             engine.pause();
             current_header = None;
+            current_diff = 0;
             dns_query = None;
             reconnects += 1;
             let delay = backoff.next_delay_ms(tsc());
@@ -456,6 +482,7 @@ fn main() -> Status {
                         println!("job {} h={height} clean={clean} nonces {}..={}", job.job_id, job.nonce_start, job.nonce_end);
                         engine.start_job(&job, |m| println!("{m}"));
                         current_header = Some(job.header);
+                        current_diff = job.share_difficulty;
                         last_rx = now();
                         rate_t0 = tsc();
                         rate_h0 = engine.hashes();
@@ -464,13 +491,23 @@ fn main() -> Status {
                         match current_header.and_then(|h| miner::target_for_difficulty(d, &h)) {
                             Some(target) if d > 0 => {
                                 engine.retarget(target);
+                                current_diff = d;
                                 println!("pool set share difficulty {d}");
                             }
                             _ => println!("ignored set_difficulty {d}"),
                         }
                     }
                     Ok(ServerMsg::Pong) => {}
-                    Ok(ServerMsg::ShareAck { accepted: ok, block_found, reason }) => {
+                    Ok(ServerMsg::ShareAck { accepted: ok, block_found, reason, share_difficulty }) => {
+                        if let (Some(d), Some(h)) = (share_difficulty, current_header) {
+                            if d != current_diff {
+                                if let Some(target) = miner::target_for_difficulty(d, &h) {
+                                    engine.retarget(target);
+                                    println!("pool share difficulty {current_diff} -> {d} (from share ack)");
+                                    current_diff = d;
+                                }
+                            }
+                        }
                         if ok {
                             accepted += 1;
                         } else {
@@ -505,6 +542,22 @@ fn main() -> Status {
                 continue;
             }
             engine.bsp_slice(&mut bsp, SLICE_HASHES);
+            if sensor.is_some() || cfg.fake_temp.is_some() {
+                if (t - last_heat).total_millis() >= 1_000 {
+                    last_heat = t;
+                    temp_mc = match (cfg.fake_temp, &sensor) {
+                        (Some((a, b, s)), _) => Some(thermal::triangle_mc(a, b, s, (tsc() - fake_t0) / tsc_hz)),
+                        (None, Some(sn)) => sn.read_millicelsius(),
+                        _ => None,
+                    };
+                    let before = heat.active();
+                    let after = heat.update(temp_mc);
+                    if after != before {
+                        worker::set_active(after);
+                        println!("thermal: {:?} mC, mining threads {before} -> {after} of {}", temp_mc, heat.total());
+                    }
+                }
+            }
             while let Some(hit) = engine.poll_hit() {
                 println!("share found nonce={} hash={}", hit.nonce, miner::hex_encode(&hit.hash[..8]));
                 let msg = pool::submit(req_id, engine.current_job_id(), &hit, hps);
@@ -521,7 +574,13 @@ fn main() -> Status {
                     rate_h0 = h;
                 }
                 link.send(&ws::encode_client_frame(0x1, pool::ping(0, hps).as_bytes(), mask()));
-                println!("hashrate {hps} H/s on {} cores total {h} mode {}", engine.workers(), if engine.is_full_mem() { "full" } else { "light" });
+                println!(
+                    "hashrate {hps} H/s on {} cores total {h} mode {} temp {} threads {}",
+                    engine.workers(),
+                    if engine.is_full_mem() { "full" } else { "light" },
+                    temp_mc.map_or(alloc::string::String::from("n/a"), |m| alloc::format!("{}C", m / 1000)),
+                    heat.active()
+                );
             }
         }
 

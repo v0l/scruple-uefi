@@ -1,0 +1,123 @@
+use core::arch::asm;
+use core::arch::x86_64::{__cpuid, __cpuid_count};
+
+use crate::thermal;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    AmdSmn,
+    IntelDts { tjmax: u32 },
+}
+
+pub struct Sensor {
+    source: Source,
+}
+
+fn vendor() -> [u8; 12] {
+    let r = unsafe { __cpuid(0) };
+    let mut v = [0u8; 12];
+    v[0..4].copy_from_slice(&r.ebx.to_le_bytes());
+    v[4..8].copy_from_slice(&r.edx.to_le_bytes());
+    v[8..12].copy_from_slice(&r.ecx.to_le_bytes());
+    v
+}
+
+fn hypervisor_present() -> bool {
+    unsafe { __cpuid(1).ecx & (1 << 31) != 0 }
+}
+
+unsafe fn outl(port: u16, value: u32) {
+    asm!("out dx, eax", in("dx") port, in("eax") value, options(nomem, nostack, preserves_flags));
+}
+
+unsafe fn inl(port: u16) -> u32 {
+    let v: u32;
+    asm!("in eax, dx", in("dx") port, out("eax") v, options(nomem, nostack, preserves_flags));
+    v
+}
+
+fn pci_cfg_read(bus: u8, dev: u8, func: u8, reg: u8) -> u32 {
+    let addr = 0x8000_0000u32 | ((bus as u32) << 16) | ((dev as u32) << 11) | ((func as u32) << 8) | (reg as u32 & 0xfc);
+    unsafe {
+        outl(0xCF8, addr);
+        inl(0xCFC)
+    }
+}
+
+fn pci_cfg_write(bus: u8, dev: u8, func: u8, reg: u8, value: u32) {
+    let addr = 0x8000_0000u32 | ((bus as u32) << 16) | ((dev as u32) << 11) | ((func as u32) << 8) | (reg as u32 & 0xfc);
+    unsafe {
+        outl(0xCF8, addr);
+        outl(0xCFC, value);
+    }
+}
+
+const SMN_INDEX: u8 = 0x60;
+const SMN_DATA: u8 = 0x64;
+const THM_TCON_CUR_TMP: u32 = 0x0005_9800;
+
+fn smn_read(addr: u32) -> u32 {
+    pci_cfg_write(0, 0, 0, SMN_INDEX, addr);
+    let v = pci_cfg_read(0, 0, 0, SMN_DATA);
+    pci_cfg_write(0, 0, 0, SMN_INDEX, 0);
+    v
+}
+
+fn rdmsr(msr: u32) -> u64 {
+    let (lo, hi): (u32, u32);
+    unsafe {
+        asm!("rdmsr", in("ecx") msr, out("eax") lo, out("edx") hi, options(nomem, nostack, preserves_flags));
+    }
+    ((hi as u64) << 32) | lo as u64
+}
+
+impl Sensor {
+    pub fn detect() -> Result<Sensor, &'static str> {
+        if hypervisor_present() {
+            return Err("running under a hypervisor, no real sensors");
+        }
+        let v = vendor();
+        if &v == b"AuthenticAMD" {
+            let id = pci_cfg_read(0, 0, 0, 0);
+            if id & 0xffff != 0x1022 {
+                return Err("AMD host bridge not found at 00:00.0");
+            }
+            let raw = smn_read(THM_TCON_CUR_TMP);
+            if thermal::amd_decode(raw).is_none() {
+                return Err("AMD thermal register returned nothing usable");
+            }
+            return Ok(Sensor { source: Source::AmdSmn });
+        }
+        if &v == b"GenuineIntel" {
+            let max_leaf = unsafe { __cpuid(0).eax };
+            if max_leaf < 6 {
+                return Err("CPU has no thermal leaf");
+            }
+            let dts = unsafe { __cpuid_count(6, 0).eax } & 1 != 0;
+            if !dts {
+                return Err("CPU reports no digital thermal sensor");
+            }
+            let tjmax = thermal::intel_tjmax(rdmsr(0x1A2));
+            let status = rdmsr(0x19C);
+            if thermal::intel_decode(status, tjmax).is_none() {
+                return Err("Intel thermal status not valid");
+            }
+            return Ok(Sensor { source: Source::IntelDts { tjmax } });
+        }
+        Err("unknown CPU vendor")
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self.source {
+            Source::AmdSmn => "AMD SMN Tctl",
+            Source::IntelDts { .. } => "Intel DTS",
+        }
+    }
+
+    pub fn read_millicelsius(&self) -> Option<i32> {
+        match self.source {
+            Source::AmdSmn => thermal::amd_decode(smn_read(THM_TCON_CUR_TMP)),
+            Source::IntelDts { tjmax } => thermal::intel_decode(rdmsr(0x19C), tjmax),
+        }
+    }
+}

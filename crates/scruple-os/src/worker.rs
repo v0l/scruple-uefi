@@ -44,6 +44,7 @@ unsafe impl Sync for Slot {}
 
 struct Global {
     mode: AtomicU32,
+    active: AtomicUsize,
     gen: AtomicU64,
     total: AtomicUsize,
     next_index: AtomicUsize,
@@ -77,6 +78,7 @@ const NEW_SLOT: Slot = Slot {
 
 static G: Global = Global {
     mode: AtomicU32::new(MODE_IDLE),
+    active: AtomicUsize::new(MAX_WORKERS),
     gen: AtomicU64::new(0),
     total: AtomicUsize::new(1),
     next_index: AtomicUsize::new(1),
@@ -120,6 +122,14 @@ fn pause_and_wait() {
             core::hint::spin_loop();
         }
     }
+}
+
+pub fn set_active(active: usize) {
+    G.active.store(active.min(MAX_WORKERS), Ordering::SeqCst);
+}
+
+pub fn active() -> usize {
+    G.active.load(Ordering::SeqCst).min(G.total.load(Ordering::SeqCst))
 }
 
 pub fn set_total(total: usize) {
@@ -213,7 +223,7 @@ fn push_hit(gen: u64, nonce: u64, hash: [u8; 32]) {
 }
 
 pub fn mine(ws: &mut WorkerState, mut budget: u64) {
-    if G.mode.load(Ordering::SeqCst) != MODE_MINE {
+    if G.mode.load(Ordering::SeqCst) != MODE_MINE || ws.index >= G.active.load(Ordering::Relaxed) {
         return;
     }
     G.busy[ws.index].store(true, Ordering::SeqCst);

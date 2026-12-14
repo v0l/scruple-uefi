@@ -47,7 +47,7 @@ fn send<S: std::io::Read + std::io::Write>(ws: &mut tungstenite::WebSocket<S>, m
     ws.send(Message::Text(serde_json::to_string(msg).unwrap())).unwrap();
 }
 
-fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &mut RandomXEngine, drop_after: u64, raise_after: u64) {
+fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &mut RandomXEngine, drop_after: u64, raise_after: u64, raise_via_ack: bool) {
     let mut ws = match accept(stream) {
         Ok(ws) => ws,
         Err(e) => {
@@ -62,6 +62,7 @@ fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &
     let mut difficulty = SHARE_DIFFICULTY;
     let mut above_target = 0u64;
     let mut raised_at: Option<std::time::Instant> = None;
+    let mut announced = false;
     loop {
         let raw = match ws.read() {
             Ok(Message::Text(t)) => t,
@@ -119,6 +120,11 @@ fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &
                     println!("DROPPING connection after {accepted} shares");
                     return;
                 }
+                if raise_after > 0 && difficulty == SHARE_DIFFICULTY && accepted >= raise_after {
+                    difficulty = RAISED_DIFFICULTY;
+                    raised_at = Some(std::time::Instant::now());
+                    println!("RAISING difficulty to {difficulty}");
+                }
                 send(
                     &mut ws,
                     &PoolServerMsg::ShareAck {
@@ -133,10 +139,8 @@ fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &
                         reason: if valid { None } else { Some("low difficulty share (above target)".into()) },
                     },
                 );
-                if raise_after > 0 && difficulty == SHARE_DIFFICULTY && accepted >= raise_after {
-                    difficulty = RAISED_DIFFICULTY;
-                    raised_at = Some(std::time::Instant::now());
-                    println!("RAISING difficulty to {difficulty}");
+                if raise_after > 0 && difficulty == RAISED_DIFFICULTY && !raise_via_ack && !announced {
+                    announced = true;
                     send(&mut ws, &PoolServerMsg::SetDifficulty { share_difficulty: difficulty });
                 }
                 if difficulty == RAISED_DIFFICULTY {
@@ -182,6 +186,7 @@ fn main() {
     let seed = [0x42u8; 32];
     let drop_after: u64 = std::env::var("DROP_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let raise_after: u64 = std::env::var("RAISE_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let raise_via_ack = std::env::var("RAISE_VIA").map_or(false, |v| v == "ack");
     let _ = Decoder::new(&[]);
     let listener = TcpListener::bind(&bind).unwrap();
     println!("testpool listening on {}://{bind}", if tls.is_some() { "wss" } else { "ws" });
@@ -192,9 +197,9 @@ fn main() {
         match &tls {
             Some(cfg) => {
                 let conn = ServerConnection::new(cfg.clone()).unwrap();
-                serve(StreamOwned::new(conn, stream), seed, &mut engine, drop_after, raise_after);
+                serve(StreamOwned::new(conn, stream), seed, &mut engine, drop_after, raise_after, raise_via_ack);
             }
-            None => serve(stream, seed, &mut engine, drop_after, raise_after),
+            None => serve(stream, seed, &mut engine, drop_after, raise_after, raise_via_ack),
         }
     }
 }

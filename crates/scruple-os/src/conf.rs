@@ -12,6 +12,10 @@ pub struct Config {
     pub threads: usize,
     pub full_mem: bool,
     pub jit: bool,
+    pub thermal: bool,
+    pub temp_max: i32,
+    pub temp_crit: i32,
+    pub fake_temp: Option<(i32, i32, u64)>,
     pub stop_after: u64,
 }
 
@@ -28,6 +32,10 @@ impl Default for Config {
             threads: 0,
             full_mem: false,
             jit: true,
+            thermal: true,
+            temp_max: 85,
+            temp_crit: 95,
+            fake_temp: None,
             stop_after: 0,
         }
     }
@@ -69,6 +77,17 @@ pub fn parse(text: &str) -> Result<Config, String> {
             "threads" => c.threads = v.parse().map_err(|_| alloc::format!("line {}: bad threads", n + 1))?,
             "full_mem" => c.full_mem = matches!(v, "1" | "true" | "yes"),
             "jit" => c.jit = !matches!(v, "0" | "false" | "no"),
+            "thermal" => c.thermal = !matches!(v, "0" | "false" | "no"),
+            "temp_max" => c.temp_max = v.parse().map_err(|_| alloc::format!("line {}: bad temp_max", n + 1))?,
+            "fake_temp" => {
+                let mut it = v.split(':');
+                let parse = |s: Option<&str>| s.and_then(|x| x.trim().parse::<i64>().ok());
+                match (parse(it.next()), parse(it.next()), parse(it.next())) {
+                    (Some(a), Some(b), Some(s)) if s > 0 => c.fake_temp = Some((a as i32, b as i32, s as u64)),
+                    _ => return Err(alloc::format!("line {}: fake_temp is start:peak:seconds", n + 1)),
+                }
+            }
+            "temp_crit" => c.temp_crit = v.parse().map_err(|_| alloc::format!("line {}: bad temp_crit", n + 1))?,
             "stop_after" => c.stop_after = v.parse().map_err(|_| alloc::format!("line {}: bad stop_after", n + 1))?,
             other => return Err(alloc::format!("line {}: unknown key {other}", n + 1)),
         }
