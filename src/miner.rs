@@ -143,6 +143,12 @@ impl Engine {
     pub fn stop(&mut self) {
         worker::quit();
     }
+
+    pub fn pause(&mut self) {
+        worker::pause();
+        while worker::take_hit().is_some() {}
+        self.job_id.clear();
+    }
 }
 
 impl Drop for Engine {

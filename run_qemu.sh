@@ -61,3 +61,8 @@ sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g' "$ESP/qemu.log" | grep -v '^\s*$' | t
 echo "=== pool log ==="
 cat "$ESP/pool.log"
 grep -q "SELFTEST OK" "$ESP/qemu.log"
+if [ -n "${EXPECT_CONNECTIONS:-}" ]; then
+    got=$(grep -c "^client connected" "$ESP/pool.log" || true)
+    echo "pool saw $got connections, expected at least $EXPECT_CONNECTIONS"
+    [ "$got" -ge "$EXPECT_CONNECTIONS" ]
+fi

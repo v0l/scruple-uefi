@@ -10,6 +10,7 @@ mod miner;
 mod miner_math;
 mod net;
 mod pool;
+mod retry;
 mod tls;
 mod worker;
 mod ws;
@@ -132,7 +133,7 @@ fn start_aps(want: usize) -> usize {
 
 #[derive(PartialEq)]
 enum Phase {
-    Dhcp,
+    Idle,
     Resolving,
     Connecting,
     TlsHandshake,
@@ -140,6 +141,10 @@ enum Phase {
     Hello,
     Mining,
 }
+
+const HANDSHAKE_TIMEOUT_MS: u64 = 30_000;
+const SILENCE_TIMEOUT_MS: u64 = 45_000;
+const STABLE_SESSION_MS: u64 = 30_000;
 
 fn mask() -> [u8; 4] {
     (tsc() as u32).to_le_bytes()
@@ -194,7 +199,6 @@ fn main() -> Status {
         tcp::SocketBuffer::new(vec![0u8; 16 * 1024]),
     ));
 
-    let mut phase = Phase::Dhcp;
     let mut link = link::Link::plain();
     let tls_config = if cfg.tls {
         match tls::client_config(unix_time, &load_extra_roots()) {
@@ -219,45 +223,97 @@ fn main() -> Status {
     let mut rate_h0 = 0u64;
     let host_header = alloc::format!("{}:{}", cfg.pool_host, cfg.pool_port);
 
+    let mut phase = Phase::Idle;
+    let mut phase_since = now();
+    let mut retry_at = now();
+    let mut last_rx = now();
+    let mut backoff = retry::Backoff::new(1_000, 60_000);
+    let mut reconnects = 0u64;
+    let mut lease: Option<smoltcp::wire::Ipv4Cidr> = None;
+    let mut fail: Option<String> = None;
+
+    macro_rules! set_phase {
+        ($p:expr) => {{
+            phase = $p;
+            phase_since = now();
+        }};
+    }
+
     loop {
         let t = now();
         iface.poll(t, &mut dev, &mut sockets);
 
+        if let Some(reason) = fail.take() {
+            println!("session: {reason}");
+            sockets.get_mut::<tcp::Socket>(tcp_handle).abort();
+            link = link::Link::plain();
+            rx.clear();
+            engine.pause();
+            dns_query = None;
+            reconnects += 1;
+            let delay = backoff.next_delay_ms(tsc());
+            println!("session: reconnect {reconnects} in {delay} ms");
+            retry_at = t + smoltcp::time::Duration::from_millis(delay);
+            set_phase!(Phase::Idle);
+            continue;
+        }
+
         let mut connect_to: Option<Ipv4Address> = None;
 
-        if let Some(ev) = sockets.get_mut::<dhcpv4::Socket>(dhcp_handle).poll() {
+        let dhcp_event = sockets.get_mut::<dhcpv4::Socket>(dhcp_handle).poll().map(|ev| match ev {
+            dhcpv4::Event::Configured(l) => Some((l.address, l.router, l.dns_servers.clone())),
+            dhcpv4::Event::Deconfigured => None,
+        });
+        if let Some(ev) = dhcp_event {
             match ev {
-                dhcpv4::Event::Configured(lease) => {
-                    println!("dhcp: {} router {:?} dns {:?}", lease.address, lease.router, lease.dns_servers);
+                Some((address, router, dns_servers)) => {
+                    println!("dhcp: {} router {:?} dns {:?}", address, router, dns_servers);
+                    let changed = lease.is_some() && lease != Some(address);
                     iface.update_ip_addrs(|a| {
                         a.clear();
-                        let _ = a.push(IpCidr::Ipv4(lease.address));
+                        let _ = a.push(IpCidr::Ipv4(address));
                     });
-                    if let Some(r) = lease.router {
+                    if let Some(r) = router {
                         let _ = iface.routes_mut().add_default_ipv4_route(r);
                     }
-                    let servers: Vec<IpAddress> = lease.dns_servers.iter().map(|s| IpAddress::Ipv4(*s)).collect();
+                    let servers: Vec<IpAddress> = dns_servers.iter().map(|s| IpAddress::Ipv4(*s)).collect();
                     sockets.get_mut::<dns::Socket>(dns_handle).update_servers(&servers);
-                    if phase == Phase::Dhcp {
-                        match cfg.pool_host.parse::<Ipv4Address>() {
-                            Ok(ip) => connect_to = Some(ip),
-                            Err(_) => {
-                                let q = sockets
-                                    .get_mut::<dns::Socket>(dns_handle)
-                                    .start_query(iface.context(), &cfg.pool_host, DnsQueryType::A);
-                                match q {
-                                    Ok(h) => {
-                                        println!("dns: resolving {}", cfg.pool_host);
-                                        dns_query = Some(h);
-                                        phase = Phase::Resolving;
-                                    }
-                                    Err(e) => println!("dns query error: {e:?}"),
-                                }
-                            }
+                    lease = Some(address);
+                    if changed && phase != Phase::Idle {
+                        fail = Some("address changed".into());
+                        continue;
+                    }
+                }
+                None => {
+                    println!("dhcp: lost lease");
+                    lease = None;
+                    if phase != Phase::Idle {
+                        fail = Some("lease lost".into());
+                        continue;
+                    }
+                }
+            }
+        }
+
+        if phase == Phase::Idle && lease.is_some() && t >= retry_at {
+            match cfg.pool_host.parse::<Ipv4Address>() {
+                Ok(ip) => connect_to = Some(ip),
+                Err(_) => {
+                    let q = sockets
+                        .get_mut::<dns::Socket>(dns_handle)
+                        .start_query(iface.context(), &cfg.pool_host, DnsQueryType::A);
+                    match q {
+                        Ok(h) => {
+                            println!("dns: resolving {}", cfg.pool_host);
+                            dns_query = Some(h);
+                            set_phase!(Phase::Resolving);
+                        }
+                        Err(e) => {
+                            fail = Some(alloc::format!("dns query error: {e:?}"));
+                            continue;
                         }
                     }
                 }
-                dhcpv4::Event::Deconfigured => println!("dhcp: lost lease"),
             }
         }
 
@@ -268,12 +324,15 @@ fn main() -> Status {
                         if let Some(IpAddress::Ipv4(ip)) = addrs.iter().find(|a| matches!(a, IpAddress::Ipv4(_))) {
                             println!("dns: {} is {}", cfg.pool_host, ip);
                             connect_to = Some(*ip);
+                        } else {
+                            fail = Some("dns returned no IPv4 address".into());
+                            continue;
                         }
                     }
                     Err(dns::GetQueryResultError::Pending) => {}
                     Err(e) => {
-                        println!("dns failed: {e:?}");
-                        return Status::NOT_FOUND;
+                        fail = Some(alloc::format!("dns failed: {e:?}"));
+                        continue;
                     }
                 }
             }
@@ -285,10 +344,19 @@ fn main() -> Status {
             match s.connect(iface.context(), (IpAddress::Ipv4(ip), cfg.pool_port), local_port) {
                 Ok(()) => {
                     println!("tcp: connecting to {ip}:{}", cfg.pool_port);
-                    phase = Phase::Connecting;
+                    set_phase!(Phase::Connecting);
                 }
-                Err(e) => println!("tcp connect error: {e:?}"),
+                Err(e) => {
+                    fail = Some(alloc::format!("tcp connect error: {e:?}"));
+                    continue;
+                }
             }
+        }
+
+        let handshaking = matches!(phase, Phase::Resolving | Phase::Connecting | Phase::TlsHandshake | Phase::Upgrading);
+        if handshaking && (t - phase_since).total_millis() > HANDSHAKE_TIMEOUT_MS {
+            fail = Some("connection setup timed out".into());
+            continue;
         }
 
         let s = sockets.get_mut::<tcp::Socket>(tcp_handle);
@@ -298,21 +366,22 @@ fn main() -> Status {
                 match tls::TlsStream::new(tls_config.clone().unwrap(), cfg.sni.as_deref().unwrap_or(&cfg.pool_host)) {
                     Ok(t) => link = link::Link::tls(t),
                     Err(e) => {
-                        println!("tls: {e}");
-                        return Status::ABORTED;
+                        fail = Some(alloc::format!("tls: {e}"));
+                        continue;
                     }
                 }
                 println!("tls: handshake started with {}", cfg.sni.as_deref().unwrap_or(&cfg.pool_host));
             }
-            phase = Phase::TlsHandshake;
+            set_phase!(Phase::TlsHandshake);
         }
 
-        link.pump(s, &mut rx);
+        if phase != Phase::Idle && phase != Phase::Resolving {
+            link.pump(s, &mut rx);
+        }
 
         if let Some(e) = link.error() {
-            println!("tls: {e}");
-            engine.stop();
-            return Status::ABORTED;
+            fail = Some(alloc::format!("tls: {e}"));
+            continue;
         }
 
         if phase == Phase::TlsHandshake && link.ready() {
@@ -325,13 +394,12 @@ fn main() -> Status {
             let (req, accept) = ws::handshake_request(&host_header, &cfg.ws_path, seed);
             expected_accept = accept;
             link.send(&req);
-            phase = Phase::Upgrading;
+            set_phase!(Phase::Upgrading);
         }
 
-        if !s.is_open() && phase != Phase::Dhcp && phase != Phase::Resolving {
-            println!("pool connection lost");
-            engine.stop();
-            return Status::ABORTED;
+        if !s.is_open() && phase != Phase::Idle && phase != Phase::Resolving {
+            fail = Some("pool connection lost".into());
+            continue;
         }
 
         if phase == Phase::Upgrading {
@@ -339,11 +407,11 @@ fn main() -> Status {
                 Some(Ok(n)) => {
                     rx.drain(..n);
                     println!("ws: upgraded");
-                    phase = Phase::Hello;
+                    set_phase!(Phase::Hello);
                 }
                 Some(Err(())) => {
-                    println!("ws: handshake rejected");
-                    return Status::ABORTED;
+                    fail = Some("ws handshake rejected".into());
+                    continue;
                 }
                 None => {}
             }
@@ -352,16 +420,21 @@ fn main() -> Status {
         if phase == Phase::Hello {
             let f = ws::encode_client_frame(0x1, pool::hello(&cfg.address, &cfg.worker, 0).as_bytes(), mask());
             link.send(&f);
-            phase = Phase::Mining;
+            last_rx = t;
+            set_phase!(Phase::Mining);
         }
 
         while let Some(frame) = ws::decode_server_frame(&mut rx) {
+            last_rx = t;
             match frame {
                 ws::Frame::Text(text) => match pool::parse(&text) {
-                    Ok(ServerMsg::Welcome { pool_name, network }) => println!("pool: {pool_name} ({network})"),
+                    Ok(ServerMsg::Welcome { pool_name, network }) => {
+                        println!("pool: {pool_name} ({network})");
+                    }
                     Ok(ServerMsg::Job { job, height, clean }) => {
                         println!("job {} h={height} clean={clean} nonces {}..={}", job.job_id, job.nonce_start, job.nonce_end);
                         engine.start_job(&job, |m| println!("{m}"));
+                        last_rx = now();
                         rate_t0 = tsc();
                         rate_h0 = engine.hashes();
                     }
@@ -383,15 +456,24 @@ fn main() -> Status {
                     link.send(&ws::encode_client_frame(0xA, &p, mask()));
                 }
                 ws::Frame::Close => {
-                    println!("pool closed connection");
-                    engine.stop();
-                    return Status::ABORTED;
+                    fail = Some("pool closed the connection".into());
+                    break;
                 }
                 ws::Frame::Other => {}
             }
         }
+        if fail.is_some() {
+            continue;
+        }
 
         if phase == Phase::Mining {
+            if backoff.attempts() > 0 && (t - phase_since).total_millis() > STABLE_SESSION_MS {
+                backoff.reset();
+            }
+            if (t - last_rx).total_millis() > SILENCE_TIMEOUT_MS {
+                fail = Some("pool went silent".into());
+                continue;
+            }
             engine.bsp_slice(&mut bsp, SLICE_HASHES);
             while let Some(hit) = engine.poll_hit() {
                 println!("share found nonce={} hash={}", hit.nonce, miner::hex_encode(&hit.hash[..8]));

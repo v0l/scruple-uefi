@@ -46,7 +46,7 @@ fn send<S: std::io::Read + std::io::Write>(ws: &mut tungstenite::WebSocket<S>, m
     ws.send(Message::Text(serde_json::to_string(msg).unwrap())).unwrap();
 }
 
-fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &mut RandomXEngine) {
+fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &mut RandomXEngine, drop_after: u64) {
     let mut ws = match accept(stream) {
         Ok(ws) => ws,
         Err(e) => {
@@ -105,6 +105,10 @@ fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &
                     rejected += 1;
                 }
                 println!("share nonce={nonce} {}", if valid { "ACCEPTED" } else { "REJECTED" });
+                if drop_after > 0 && accepted >= drop_after {
+                    println!("DROPPING connection after {accepted} shares");
+                    return;
+                }
                 send(
                     &mut ws,
                     &PoolServerMsg::ShareAck {
@@ -157,6 +161,7 @@ fn main() {
         _ => None,
     };
     let seed = [0x42u8; 32];
+    let drop_after: u64 = std::env::var("DROP_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let _ = Decoder::new(&[]);
     let listener = TcpListener::bind(&bind).unwrap();
     println!("testpool listening on {}://{bind}", if tls.is_some() { "wss" } else { "ws" });
@@ -167,9 +172,9 @@ fn main() {
         match &tls {
             Some(cfg) => {
                 let conn = ServerConnection::new(cfg.clone()).unwrap();
-                serve(StreamOwned::new(conn, stream), seed, &mut engine);
+                serve(StreamOwned::new(conn, stream), seed, &mut engine, drop_after);
             }
-            None => serve(stream, seed, &mut engine),
+            None => serve(stream, seed, &mut engine, drop_after),
         }
     }
 }
