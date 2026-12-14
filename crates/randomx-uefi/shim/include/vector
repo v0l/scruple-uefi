@@ -1,0 +1,70 @@
+#pragma once
+#include <new>
+namespace std {
+template <class T>
+class vector {
+public:
+	vector() : p_(nullptr), n_(0), cap_(0) { reserve(512); }
+	vector(size_t n) : p_(nullptr), n_(0), cap_(0) { resize(n); }
+	~vector() { destroy(); }
+	vector(const vector &o) : p_(nullptr), n_(0), cap_(0) {
+		reserve(o.n_);
+		for (size_t i = 0; i < o.n_; ++i) push_back(o.p_[i]);
+	}
+	vector &operator=(const vector &o) {
+		if (this != &o) {
+			clear();
+			reserve(o.n_);
+			for (size_t i = 0; i < o.n_; ++i) push_back(o.p_[i]);
+		}
+		return *this;
+	}
+	void reserve(size_t c) {
+		if (c <= cap_) return;
+		T *np = static_cast<T *>(operator new(c * sizeof(T)));
+		for (size_t i = 0; i < n_; ++i) {
+			new (&np[i]) T(p_[i]);
+			p_[i].~T();
+		}
+		if (p_) operator delete(p_);
+		p_ = np;
+		cap_ = c;
+	}
+	void resize(size_t n) {
+		reserve(n);
+		while (n_ < n) new (&p_[n_++]) T();
+		while (n_ > n) p_[--n_].~T();
+	}
+	void push_back(const T &v) {
+		if (n_ == cap_) reserve(cap_ ? cap_ * 2 : 8);
+		new (&p_[n_++]) T(v);
+	}
+	void clear() {
+		while (n_) p_[--n_].~T();
+	}
+	size_t size() const { return n_; }
+	bool empty() const { return n_ == 0; }
+	T &operator[](size_t i) { return p_[i]; }
+	const T &operator[](size_t i) const { return p_[i]; }
+	T &back() { return p_[n_ - 1]; }
+	T *begin() { return p_; }
+	T *end() { return p_ + n_; }
+	const T *begin() const { return p_; }
+	const T *end() const { return p_ + n_; }
+	T *data() { return p_; }
+	void erase(T *it) {
+		for (T *q = it; q + 1 < p_ + n_; ++q) *q = q[1];
+		p_[--n_].~T();
+	}
+private:
+	void destroy() {
+		clear();
+		if (p_) operator delete(p_);
+		p_ = nullptr;
+		cap_ = 0;
+	}
+	T *p_;
+	size_t n_;
+	size_t cap_;
+};
+}

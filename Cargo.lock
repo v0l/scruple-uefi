@@ -774,6 +774,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "randomx-uefi"
+version = "0.1.0"
+dependencies = [
+ "uefi",
+]
+
+[[package]]
 name = "rfc6979"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -907,7 +914,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "getrandom",
- "randomx-nostd",
+ "randomx-uefi",
  "rustls",
  "rustls-rustcrypto",
  "serde_json",

@@ -27,6 +27,7 @@ address=dxsl1selftest
 worker=selftest
 threads=$THREADS
 full_mem=$FULL_MEM
+jit=${JIT:-true}
 stop_after=$ACCEPT
 EOF
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$ESP/vars.fd"
@@ -62,7 +63,7 @@ echo "=== pool log ==="
 cat "$ESP/pool.log"
 grep -q "SELFTEST OK" "$ESP/qemu.log"
 if [ -n "${MAX_ABOVE_TARGET:-}" ]; then
-    above=$(grep -o "ABOVE_TARGET_SINCE_RAISE [0-9]*" "$ESP/pool.log" | tail -1 | awk '{print $2}')
+    above=$(grep -o "ABOVE_TARGET_LATE [0-9]*" "$ESP/pool.log" | tail -1 | awk '{print $2}')
     echo "shares above the raised target: ${above:-none} (max allowed $MAX_ABOVE_TARGET)"
     grep -q "RAISING difficulty" "$ESP/pool.log"
     [ -n "$above" ] && [ "$above" -le "$MAX_ABOVE_TARGET" ]

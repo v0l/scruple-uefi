@@ -184,7 +184,13 @@ fn main() -> Status {
     );
 
     let workers = start_aps(cfg.threads);
-    let mut engine = miner::Engine::new(workers, cfg.full_mem);
+    println!("randomx: ran {} static constructors", randomx_uefi::run_static_constructors());
+    let base_flags = randomx_uefi::recommended_flags() & !randomx_uefi::FLAG_JIT;
+    let _ = randomx_uefi::selftest(base_flags, |m| println!("{m}"));
+    if cfg.jit {
+        let _ = randomx_uefi::selftest(base_flags | randomx_uefi::FLAG_JIT, |m| println!("{m}"));
+    }
+    let mut engine = miner::Engine::new(workers, cfg.full_mem, cfg.jit);
     let mut bsp = worker::WorkerState::new(0);
 
     let mut net_cfg = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));

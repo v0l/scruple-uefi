@@ -61,6 +61,7 @@ fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &
     let mut rejected = 0u64;
     let mut difficulty = SHARE_DIFFICULTY;
     let mut above_target = 0u64;
+    let mut raised_at: Option<std::time::Instant> = None;
     loop {
         let raw = match ws.read() {
             Ok(Message::Text(t)) => t,
@@ -104,7 +105,9 @@ fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &
                 let meets = U256::from_be_bytes(&hash) <= target;
                 let valid = meets && hex::encode(hash) == hash_hex && job_id == "j-1";
                 if !meets {
-                    above_target += 1;
+                    if raised_at.map_or(false, |t| t.elapsed() > Duration::from_secs(2)) {
+                        above_target += 1;
+                    }
                 }
                 if valid {
                     accepted += 1;
@@ -132,11 +135,12 @@ fn serve<S: std::io::Read + std::io::Write>(stream: S, seed: [u8; 32], engine: &
                 );
                 if raise_after > 0 && difficulty == SHARE_DIFFICULTY && accepted >= raise_after {
                     difficulty = RAISED_DIFFICULTY;
+                    raised_at = Some(std::time::Instant::now());
                     println!("RAISING difficulty to {difficulty}");
                     send(&mut ws, &PoolServerMsg::SetDifficulty { share_difficulty: difficulty });
                 }
                 if difficulty == RAISED_DIFFICULTY {
-                    println!("ABOVE_TARGET_SINCE_RAISE {above_target}");
+                    println!("ABOVE_TARGET_LATE {above_target}");
                 }
             }
             PoolClientMsg::Ping { ts, reported_hps } => {

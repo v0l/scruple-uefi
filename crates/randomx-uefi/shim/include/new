@@ -1,0 +1,57 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+void *operator new(size_t);
+void *operator new[](size_t);
+void operator delete(void *) noexcept;
+void operator delete[](void *) noexcept;
+void operator delete(void *, size_t) noexcept;
+void operator delete[](void *, size_t) noexcept;
+
+inline void *operator new(size_t, void *p) noexcept { return p; }
+inline void *operator new[](size_t, void *p) noexcept { return p; }
+
+namespace std {
+struct nothrow_t {};
+extern const nothrow_t nothrow;
+using size_t = ::size_t;
+using ptrdiff_t = decltype((char *)0 - (char *)0);
+using nullptr_t = decltype(nullptr);
+
+[[noreturn]] void rx_fatal(const char *msg);
+
+class exception {
+public:
+	virtual const char *what() const noexcept { return "exception"; }
+};
+class bad_alloc : public exception {
+public:
+	bad_alloc() { rx_fatal("bad_alloc"); }
+};
+class runtime_error : public exception {
+public:
+	runtime_error(const char *m) { rx_fatal(m); }
+};
+class invalid_argument : public exception {
+public:
+	invalid_argument(const char *m) { rx_fatal(m); }
+};
+
+template <class T> T &&move(T &t) noexcept { return static_cast<T &&>(t); }
+template <class T> void swap(T &a, T &b) { T t = a; a = b; b = t; }
+template <class T> constexpr const T &max(const T &a, const T &b) { return a < b ? b : a; }
+template <class T> constexpr const T &min(const T &a, const T &b) { return b < a ? b : a; }
+
+template <class T, T v> struct integral_constant {
+	static constexpr T value = v;
+	constexpr operator T() const noexcept { return v; }
+	constexpr T operator()() const noexcept { return v; }
+};
+template <class T> struct is_standard_layout : integral_constant<bool, __is_standard_layout(T)> {};
+
+template <class T> struct numeric_limits;
+template <> struct numeric_limits<size_t> {
+	static constexpr size_t max() { return ~(size_t)0; }
+};
+}

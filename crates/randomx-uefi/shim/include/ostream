@@ -1,0 +1,22 @@
+#pragma once
+#include <new>
+#include <stdint.h>
+namespace std {
+struct rx_null_stream {
+	template <class T> rx_null_stream &operator<<(const T &) { return *this; }
+	rx_null_stream &operator<<(rx_null_stream &(*)(rx_null_stream &)) { return *this; }
+	rx_null_stream &operator<<(const rx_null_stream &) { return *this; }
+};
+using ostream = rx_null_stream;
+using stringstream = rx_null_stream;
+inline rx_null_stream &endl(rx_null_stream &s) { return s; }
+inline rx_null_stream &showpos(rx_null_stream &s) { return s; }
+inline rx_null_stream &noshowpos(rx_null_stream &s) { return s; }
+inline rx_null_stream &hex(rx_null_stream &s) { return s; }
+inline rx_null_stream &dec(rx_null_stream &s) { return s; }
+static rx_null_stream cout;
+static rx_null_stream cerr;
+struct rx_manip { int v; };
+inline rx_manip setw(int n) { return {n}; }
+inline rx_manip setfill(char c) { return {c}; }
+}

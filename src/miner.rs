@@ -2,7 +2,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use randomx_nostd::{Cache, DatasetRef, Vm};
+use randomx_uefi::{Cache, Dataset, Vm};
 
 pub use crate::miner_math::{bits_to_target, effective_share_target, U256};
 use crate::worker;
@@ -34,9 +34,10 @@ pub fn target_bits(header: &[u8; HEADER_LEN]) -> u32 {
 }
 
 pub struct Engine {
-    vms: Vec<Box<Vm<'static>>>,
-    dataset: Option<Vec<u64>>,
-    cache: Option<Box<Cache>>,
+    vms: Vec<Box<Vm>>,
+    dataset: Option<Dataset>,
+    cache: Option<Cache>,
+    flags: u32,
     seed: Option<[u8; 32]>,
     workers: usize,
     full_mem: bool,
@@ -46,12 +47,19 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(workers: usize, full_mem: bool) -> Self {
+    pub fn new(workers: usize, full_mem: bool, jit: bool) -> Self {
         worker::set_total(workers);
+        let mut flags = randomx_uefi::recommended_flags();
+        if jit {
+            flags |= randomx_uefi::FLAG_JIT;
+        } else {
+            flags &= !randomx_uefi::FLAG_JIT;
+        }
         Self {
             vms: Vec::new(),
             dataset: None,
             cache: None,
+            flags,
             seed: None,
             workers: worker::total(),
             full_mem,
@@ -77,40 +85,54 @@ impl Engine {
         self.vms.clear();
         self.dataset = None;
         self.cache = None;
+        let flags = self.flags;
+        log(&alloc::format!(
+            "randomx flags {flags:#x} jit={} hard_aes={}",
+            flags & randomx_uefi::FLAG_JIT != 0,
+            flags & randomx_uefi::FLAG_HARD_AES != 0
+        ));
         log("building RandomX cache (256 MB)");
-        let cache = Box::new(Cache::new(&seed));
-        let cache_ref: &'static Cache = unsafe { &*(&*cache as *const Cache) };
-        let mut mem: Option<Vec<u64>> = None;
+        let Some(cache) = Cache::new(flags, &seed).or_else(|| {
+            log("jit cache unavailable, falling back to the interpreter");
+            self.flags &= !randomx_uefi::FLAG_JIT;
+            Cache::new(self.flags, &seed)
+        }) else {
+            log("cannot allocate the RandomX cache");
+            return;
+        };
+        let flags = self.flags;
+        let mut dataset: Option<Dataset> = None;
         if self.full_mem {
-            let words = (randomx_nostd::config::DATASET_SIZE / 8) as usize;
-            let mut v: Vec<u64> = Vec::new();
-            if v.try_reserve_exact(words).is_ok() {
-                v.resize(words, 0);
-                log("building RandomX dataset (2 GB) on all cores");
-                let mut last = 0;
-                worker::init_dataset(cache_ref, &mut v, |pct| {
-                    if pct >= last + 25 {
-                        last = pct;
-                        log("dataset progress");
-                    }
-                });
-                mem = Some(v);
-            } else {
-                log("not enough memory for the 2 GB dataset, using light mode");
+            match Dataset::new(flags) {
+                Some(d) => {
+                    log("building RandomX dataset (2 GB) on all cores");
+                    let mut last = 0;
+                    worker::init_dataset(&cache, &d, |pct| {
+                        if pct >= last + 25 {
+                            last = pct;
+                            log("dataset progress");
+                        }
+                    });
+                    dataset = Some(d);
+                }
+                None => log("not enough memory for the 2 GB dataset, using light mode"),
             }
         }
         for _ in 0..self.workers {
-            let vm = match &mem {
-                Some(v) => {
-                    let r: &'static [u64] = unsafe { core::slice::from_raw_parts(v.as_ptr(), v.len()) };
-                    Vm::new(DatasetRef::Full(r))
-                }
-                None => Vm::new(DatasetRef::Light(cache_ref)),
+            let vm = match &dataset {
+                Some(d) => Vm::full(flags, d),
+                None => Vm::light(flags, &cache),
             };
-            self.vms.push(Box::new(vm));
+            match vm {
+                Some(v) => self.vms.push(Box::new(v)),
+                None => {
+                    log("cannot create a RandomX VM");
+                    return;
+                }
+            }
         }
         worker::install_vms(&mut self.vms);
-        self.dataset = mem;
+        self.dataset = dataset;
         self.cache = Some(cache);
         self.seed = Some(seed);
     }

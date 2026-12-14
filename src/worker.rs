@@ -3,8 +3,14 @@ use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 
-use randomx_nostd::config::DATASET_ITEMS;
-use randomx_nostd::{Cache, Vm};
+use randomx_uefi::{Cache, Dataset, Vm};
+
+const DATASET_ITEMS_FALLBACK: u64 = 34_078_719;
+
+fn dataset_items() -> u64 {
+    let n = Dataset::item_count();
+    if n == 0 { DATASET_ITEMS_FALLBACK } else { n }
+}
 
 pub const MAX_WORKERS: usize = 256;
 const RING: usize = 64;
@@ -44,13 +50,13 @@ struct Global {
     alive: AtomicUsize,
     busy: [AtomicBool; MAX_WORKERS],
     hashes: [AtomicU64; MAX_WORKERS],
-    vms: [AtomicPtr<Vm<'static>>; MAX_WORKERS],
+    vms: [AtomicPtr<Vm>; MAX_WORKERS],
     job: UnsafeCell<Option<JobData>>,
     ring: [Slot; RING],
     head: AtomicUsize,
     tail: AtomicUsize,
     cache: AtomicPtr<Cache>,
-    dataset: AtomicPtr<u64>,
+    dataset: AtomicPtr<Dataset>,
     next_chunk: AtomicU64,
     items_done: AtomicU64,
 }
@@ -62,7 +68,7 @@ const NEW_BOOL: AtomicBool = AtomicBool::new(false);
 #[allow(clippy::declare_interior_mutable_const)]
 const NEW_U64: AtomicU64 = AtomicU64::new(0);
 #[allow(clippy::declare_interior_mutable_const)]
-const NEW_PTR: AtomicPtr<Vm<'static>> = AtomicPtr::new(core::ptr::null_mut());
+const NEW_PTR: AtomicPtr<Vm> = AtomicPtr::new(core::ptr::null_mut());
 #[allow(clippy::declare_interior_mutable_const)]
 const NEW_SLOT: Slot = Slot {
     state: AtomicU8::new(0),
@@ -128,10 +134,10 @@ pub fn alive_workers() -> usize {
     G.alive.load(Ordering::SeqCst)
 }
 
-pub fn install_vms(vms: &mut [Box<Vm<'static>>]) {
+pub fn install_vms(vms: &mut [Box<Vm>]) {
     pause_and_wait();
     for (i, vm) in vms.iter_mut().enumerate() {
-        G.vms[i].store(&mut **vm as *mut Vm<'static>, Ordering::SeqCst);
+        G.vms[i].store(&mut **vm as *mut Vm, Ordering::SeqCst);
     }
 }
 
@@ -250,42 +256,40 @@ fn dataset_chunks(index: usize) {
     let dataset = G.dataset.load(Ordering::SeqCst);
     if !cache.is_null() && !dataset.is_null() {
         let cache = unsafe { &*cache };
+        let dataset = unsafe { &*dataset };
+        let total = dataset_items();
         loop {
             let chunk = G.next_chunk.fetch_add(1, Ordering::SeqCst);
             let start = chunk * INIT_CHUNK;
-            if start >= DATASET_ITEMS {
+            if start >= total {
                 break;
             }
-            let end = (start + INIT_CHUNK).min(DATASET_ITEMS);
-            for item in start..end {
-                let line = cache.dataset_item(item);
-                unsafe {
-                    core::ptr::copy_nonoverlapping(line.as_ptr(), dataset.add(item as usize * 8), 8);
-                }
-            }
+            let end = (start + INIT_CHUNK).min(total);
+            dataset.init_range(cache, start, end - start);
             G.items_done.fetch_add(end - start, Ordering::SeqCst);
         }
     }
     G.busy[index].store(false, Ordering::SeqCst);
 }
 
-pub fn init_dataset(cache: &Cache, dataset: &mut Vec<u64>, mut progress: impl FnMut(u64)) {
+pub fn init_dataset(cache: &Cache, dataset: &Dataset, mut progress: impl FnMut(u64)) {
     pause_and_wait();
     G.cache.store(cache as *const Cache as *mut Cache, Ordering::SeqCst);
-    G.dataset.store(dataset.as_mut_ptr(), Ordering::SeqCst);
+    G.dataset.store(dataset as *const Dataset as *mut Dataset, Ordering::SeqCst);
     G.next_chunk.store(0, Ordering::SeqCst);
     G.items_done.store(0, Ordering::SeqCst);
     G.mode.store(MODE_DATASET, Ordering::SeqCst);
+    let total = dataset_items();
     let mut last = 0;
     loop {
         dataset_chunks(0);
         let done = G.items_done.load(Ordering::SeqCst);
-        if done >= DATASET_ITEMS {
+        if done >= total {
             break;
         }
-        if done >= last + DATASET_ITEMS / 20 {
+        if done >= last + total / 20 {
             last = done;
-            progress(done * 100 / DATASET_ITEMS);
+            progress(done * 100 / total);
         }
     }
     pause_and_wait();

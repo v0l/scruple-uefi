@@ -11,6 +11,7 @@ pub struct Config {
     pub worker: String,
     pub threads: usize,
     pub full_mem: bool,
+    pub jit: bool,
     pub stop_after: u64,
 }
 
@@ -26,6 +27,7 @@ impl Default for Config {
             worker: "scruple-os".to_string(),
             threads: 0,
             full_mem: false,
+            jit: true,
             stop_after: 0,
         }
     }
@@ -66,6 +68,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
             "worker" => c.worker = v.to_string(),
             "threads" => c.threads = v.parse().map_err(|_| alloc::format!("line {}: bad threads", n + 1))?,
             "full_mem" => c.full_mem = matches!(v, "1" | "true" | "yes"),
+            "jit" => c.jit = !matches!(v, "0" | "false" | "no"),
             "stop_after" => c.stop_after = v.parse().map_err(|_| alloc::format!("line {}: bad stop_after", n + 1))?,
             other => return Err(alloc::format!("line {}: unknown key {other}", n + 1)),
         }

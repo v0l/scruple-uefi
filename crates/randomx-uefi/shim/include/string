@@ -1,0 +1,21 @@
+#pragma once
+#include <new>
+namespace std {
+class string {
+public:
+	string() : p_(nullptr), n_(0) {}
+	string(const string &o) : p_(nullptr), n_(0) { assign(o.p_, o.n_); }
+	string &operator=(const string &o) {
+		if (this != &o) assign(o.p_, o.n_);
+		return *this;
+	}
+	~string() { if (p_) operator delete(p_); }
+	void assign(const char *s, size_t n);
+	bool operator==(const string &o) const;
+	bool operator!=(const string &o) const { return !(*this == o); }
+	size_t size() const { return n_; }
+private:
+	char *p_;
+	size_t n_;
+};
+}
