@@ -33,6 +33,8 @@ pub struct Config {
     pub temp_crit: i32,
     pub fake_temp: Option<(i32, i32, u64)>,
     pub watchdog_secs: u64,
+    pub ntp_host: Option<String>,
+    pub ntp_port: u16,
     pub crash_test: Option<CrashTest>,
     pub stop_after: u64,
 }
@@ -55,6 +57,8 @@ impl Default for Config {
             temp_crit: 95,
             fake_temp: None,
             watchdog_secs: 120,
+            ntp_host: Some("pool.ntp.org".to_string()),
+            ntp_port: 123,
             crash_test: None,
             stop_after: 0,
         }
@@ -99,6 +103,21 @@ pub fn parse(text: &str) -> Result<Config, String> {
             "jit" => c.jit = !matches!(v, "0" | "false" | "no"),
             "thermal" => c.thermal = !matches!(v, "0" | "false" | "no"),
             "temp_max" => c.temp_max = v.parse().map_err(|_| alloc::format!("line {}: bad temp_max", n + 1))?,
+            "ntp" => {
+                if matches!(v, "off" | "none" | "0" | "false") {
+                    c.ntp_host = None;
+                } else {
+                    let (host, port) = match v.rsplit_once(':') {
+                        Some((h, p)) => (h, p.parse::<u16>().map_err(|_| alloc::format!("line {}: bad ntp port", n + 1))?),
+                        None => (v, 123),
+                    };
+                    if host.is_empty() {
+                        return Err(alloc::format!("line {}: empty ntp host", n + 1));
+                    }
+                    c.ntp_host = Some(host.to_string());
+                    c.ntp_port = port;
+                }
+            }
             "watchdog" => c.watchdog_secs = v.parse().map_err(|_| alloc::format!("line {}: bad watchdog seconds", n + 1))?,
             "crash_test" => {
                 c.crash_test = Some(

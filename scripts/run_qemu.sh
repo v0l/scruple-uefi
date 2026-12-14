@@ -30,6 +30,11 @@ full_mem=$FULL_MEM
 jit=${JIT:-true}
 stop_after=$ACCEPT
 EOF
+if [ -n "${NTP_MODE:-}" ]; then
+    echo "ntp=10.0.2.2:${NTP_PORT:-12323}" >> "$ESP/scruple.conf"
+else
+    echo "ntp=off" >> "$ESP/scruple.conf"
+fi
 if [ -n "${CRASH_TEST:-}" ]; then
     echo "crash_test=$CRASH_TEST" >> "$ESP/scruple.conf"
     echo "watchdog=${WATCHDOG:-20}" >> "$ESP/scruple.conf"
@@ -44,6 +49,9 @@ if [ -n "${FAKE_TEMP:-}" ]; then
 fi
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$ESP/vars.fd"
 
+if [ -n "${NTP_MODE:-}" ]; then
+    export NTP_BIND="0.0.0.0:${NTP_PORT:-12323}"
+fi
 if [ "${TLS:-0}" = "1" ]; then
     "$POOL" 0.0.0.0:9090 "$ESP/pool-ca.der" pool.test > "$ESP/pool.log" 2>&1 &
     sed -i 's#^pool=.*#pool=wss://10.0.2.2:9090#' "$ESP/scruple.conf"
@@ -55,7 +63,7 @@ POOL_PID=$!
 sleep 1
 
 qemu-system-x86_64 \
-    -machine q35 -cpu host -smp "$CPUS" -m "$MEM" -accel "$ACCEL" \
+    -machine q35 -cpu host -smp "$CPUS" -m "$MEM" -accel "$ACCEL" ${RTC_BASE:+-rtc base=$RTC_BASE} \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,file="$ESP/vars.fd" \
     -drive format=raw,file=fat:rw:"$ESP" \
@@ -90,6 +98,11 @@ if [ -n "${EXPECT_RECOVERY:-}" ]; then
     log=$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g' "$ESP/qemu.log")
     grep -E "crash test|guard:|PANIC|rebooting" <<< "$log" | head -20 || true
     grep -q "$EXPECT_RECOVERY" <<< "$log"
+fi
+if [ -n "${EXPECT_NTP:-}" ]; then
+    log=$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g' "$ESP/qemu.log")
+    grep -E "^ntp:" <<< "$log" | head -8 || true
+    grep -q "$EXPECT_NTP" <<< "$log"
 fi
 if [ -n "${EXPECT_CONNECTIONS:-}" ]; then
     got=$(grep -c "^client connected" "$ESP/pool.log" || true)

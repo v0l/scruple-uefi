@@ -51,6 +51,22 @@ fn websocket_accept_matches_rfc6455_example() {
 }
 
 #[test]
+fn ntp_setting_defaults_and_overrides() {
+    let base = "address=a\n";
+    let c = conf::parse(base).unwrap();
+    assert_eq!(c.ntp_host.as_deref(), Some("pool.ntp.org"));
+    assert_eq!(c.ntp_port, 123);
+    let c = conf::parse(&format!("{base}ntp=10.0.2.2:12345\n")).unwrap();
+    assert_eq!((c.ntp_host.as_deref(), c.ntp_port), (Some("10.0.2.2"), 12345));
+    let c = conf::parse(&format!("{base}ntp=time.example.org\n")).unwrap();
+    assert_eq!((c.ntp_host.as_deref(), c.ntp_port), (Some("time.example.org"), 123));
+    let c = conf::parse(&format!("{base}ntp=off\n")).unwrap();
+    assert_eq!(c.ntp_host, None);
+    assert!(conf::parse(&format!("{base}ntp=host:notaport\n")).is_err());
+    assert!(conf::parse(&format!("{base}ntp=:123\n")).is_err());
+}
+
+#[test]
 fn websocket_frame_roundtrip() {
     let payload = b"{\"type\":\"ping\"}";
     let mut raw = ws::encode_client_frame(1, payload, [1, 2, 3, 4]);

@@ -6,7 +6,7 @@ publish.workspace = true
 
 [dependencies]
 uefi = { version = "0.42", features = ["alloc", "global_allocator"] }
-smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-tcp", "socket-dhcpv4", "socket-dns"] }
+smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-tcp", "socket-dhcpv4", "socket-dns", "socket-udp"] }
 sha1 = { version = "0.10", default-features = false }
 randomx-uefi = { path = "../randomx-uefi" }
 rustls = { version = "0.23", default-features = false, features = ["tls12"] }

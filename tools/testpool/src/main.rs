@@ -163,7 +163,10 @@ fn tls_config(ca_out: &str, host: &str) -> Arc<ServerConfig> {
     let ca_cert = ca_params.self_signed(&ca_key).unwrap();
     let issuer = Issuer::new(ca_params, ca_key);
     let leaf_key = KeyPair::generate().unwrap();
-    let leaf_params = CertificateParams::new(vec![host.to_string()]).unwrap();
+    let mut leaf_params = CertificateParams::new(vec![host.to_string()]).unwrap();
+    if let Some(year) = std::env::var("CERT_FROM_YEAR").ok().and_then(|v| v.parse::<i32>().ok()) {
+        leaf_params.not_before = rcgen::date_time_ymd(year, 1, 1);
+    }
     let leaf = leaf_params.signed_by(&leaf_key, &issuer).unwrap();
     std::fs::write(ca_out, ca_cert.der().as_ref()).unwrap();
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -176,7 +179,40 @@ fn tls_config(ca_out: &str, host: &str) -> Arc<ServerConfig> {
     )
 }
 
+fn ntp_server(bind: String, mode: String) {
+    let sock = std::net::UdpSocket::bind(&bind).unwrap();
+    println!("fake ntp listening on udp://{bind} mode {mode}");
+    let mut buf = [0u8; 512];
+    loop {
+        let Ok((n, from)) = sock.recv_from(&mut buf) else { continue };
+        if n < 48 {
+            continue;
+        }
+        println!("NTP request from {from}");
+        if mode == "silent" {
+            continue;
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        let ntp_secs = now.as_secs() + 2_208_988_800;
+        let frac = ((now.subsec_nanos() as u64) << 32) / 1_000_000_000;
+        let mut r = [0u8; 48];
+        r[0] = 0x24;
+        r[1] = 2;
+        r[24..32].copy_from_slice(&buf[40..48]);
+        if mode == "wrong-originate" {
+            r[24] ^= 0xff;
+        }
+        r[40..44].copy_from_slice(&(ntp_secs as u32).to_be_bytes());
+        r[44..48].copy_from_slice(&(frac as u32).to_be_bytes());
+        let _ = sock.send_to(&r, from);
+        println!("NTP answered");
+    }
+}
+
 fn main() {
+    if let (Ok(bind), Ok(mode)) = (std::env::var("NTP_BIND"), std::env::var("NTP_MODE")) {
+        std::thread::spawn(move || ntp_server(bind, mode));
+    }
     let mut args = std::env::args().skip(1);
     let bind = args.next().unwrap_or_else(|| "0.0.0.0:9090".into());
     let tls = match (args.next(), args.next()) {
