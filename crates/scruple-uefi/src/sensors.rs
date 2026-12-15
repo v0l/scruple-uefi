@@ -22,6 +22,37 @@ fn vendor() -> [u8; 12] {
     v
 }
 
+pub struct ClockMeter {
+    last: (u64, u64),
+    tsc_hz: u64,
+    top_and_base: (Option<u64>, Option<u64>),
+}
+
+impl ClockMeter {
+    pub fn detect(tsc_hz: u64) -> Option<ClockMeter> {
+        if &vendor() != b"GenuineIntel" || tsc_hz == 0 {
+            return None;
+        }
+        let max_leaf = unsafe { __cpuid(0).eax };
+        if max_leaf < 6 || unsafe { __cpuid(1).edx } & (1 << 5) == 0 {
+            return None;
+        }
+        if unsafe { __cpuid_count(6, 0).ecx } & 1 == 0 {
+            return None;
+        }
+        let raw = crate::cpureport::Raw { platform_info: Some(rdmsr(0xCE)), turbo_limits: Some(rdmsr(0x1AD)), ..Default::default() };
+        Some(ClockMeter { last: (rdmsr(0xE8), rdmsr(0xE7)), tsc_hz, top_and_base: crate::cpureport::top_and_base_mhz(&raw) })
+    }
+
+    pub fn sample(&mut self) -> Option<crate::cpureport::ClockReading> {
+        let now = (rdmsr(0xE8), rdmsr(0xE7));
+        let clocks = crate::cpureport::clocks_between(self.last, now);
+        self.last = now;
+        let effective_mhz = crate::cpureport::effective_mhz(self.tsc_hz, &clocks)?;
+        Some(crate::cpureport::ClockReading { effective_mhz, top_mhz: self.top_and_base.0, base_mhz: self.top_and_base.1 })
+    }
+}
+
 fn hypervisor_present() -> bool {
     unsafe { __cpuid(1).ecx & (1 << 31) != 0 }
 }

@@ -24,6 +24,48 @@ pub struct Clocks {
 
 pub const BUS_MHZ: u64 = 100;
 
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct ClockReading {
+    pub effective_mhz: u64,
+    pub top_mhz: Option<u64>,
+    pub base_mhz: Option<u64>,
+}
+
+pub fn clocks_between(before: (u64, u64), now: (u64, u64)) -> Clocks {
+    Clocks { aperf: now.0.wrapping_sub(before.0), mperf: now.1.wrapping_sub(before.1) }
+}
+
+pub fn top_and_base_mhz(raw: &Raw) -> (Option<u64>, Option<u64>) {
+    let base = raw.platform_info.map(|p| ((p >> 8) & 0xff) * BUS_MHZ).filter(|m| *m != 0);
+    let turbo = raw.turbo_limits.map(|t| (t & 0xff) * BUS_MHZ).filter(|m| *m != 0);
+    let top = match (turbo, base) {
+        (Some(t), Some(b)) => Some(t.max(b)),
+        (Some(t), None) => Some(t),
+        (None, b) => b,
+    };
+    (top, base)
+}
+
+pub fn reading(raw: &Raw) -> Option<ClockReading> {
+    if raw.tsc_hz == 0 {
+        return None;
+    }
+    let effective_mhz = effective_mhz(raw.tsc_hz, raw.clocks.as_ref()?)?;
+    let (top_mhz, base_mhz) = top_and_base_mhz(raw);
+    Some(ClockReading { effective_mhz, top_mhz, base_mhz })
+}
+
+pub fn clock_value(c: &ClockReading) -> String {
+    format!("{} MHz", c.effective_mhz)
+}
+
+pub fn clock_hint(c: &ClockReading) -> String {
+    match c.top_mhz.filter(|m| *m != 0).or(c.base_mhz.filter(|m| *m != 0)) {
+        Some(reference) => format!("{}% of {reference} MHz", (c.effective_mhz * 100 / reference).min(100)),
+        None => String::new(),
+    }
+}
+
 pub fn effective_mhz(tsc_hz: u64, c: &Clocks) -> Option<u64> {
     if c.mperf == 0 {
         return None;

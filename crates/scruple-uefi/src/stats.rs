@@ -53,6 +53,8 @@ pub struct Stats {
     pub memory: String,
     pub fan_note: String,
     pub fan_present: bool,
+    pub clock_value: String,
+    pub clock_hint: String,
     best_hps: f32,
     pending: Pending,
     last_push_secs: Option<u64>,
@@ -116,6 +118,8 @@ impl Stats {
             memory: String::new(),
             fan_note: String::new(),
             fan_present: false,
+            clock_value: String::new(),
+            clock_hint: String::new(),
             best_hps: 0.0,
             pending: Pending::default(),
             last_push_secs: None,
@@ -140,6 +144,8 @@ impl Stats {
         self.reconnects = 0;
         self.temp_c = None;
         self.fan_rpm = None;
+        self.clock_value.clear();
+        self.clock_hint.clear();
     }
 
     pub fn sample(&mut self, hps: f32, now_secs: u64) {

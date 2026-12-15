@@ -449,6 +449,14 @@ fn mine(
         say!("thermal: skipped, an earlier boot died while reading the sensor. Delete saved settings to try again");
         None
     };
+    let mut clock_meter = if safe::has(disabled, safe::METER) {
+        say!("clock: skipped, an earlier boot died while reading it. Delete saved settings to try again");
+        None
+    } else {
+        guard::risky(safe::STEP_METER, || sensors::ClockMeter::detect(tsc_hz))
+    };
+    say!("clock: {}", if clock_meter.is_some() { "the processor clock is read once a second" } else { "no clock counters on this processor" });
+    let mut last_clock = now();
     let mut heat = thermal::Controller::new(workers, cfg.temp_max, cfg.temp_crit);
     if !cfg.thermal {
         heat = heat.monitor_only();
@@ -1069,6 +1077,17 @@ fn mine(
                 boot::stall(Duration::from_millis(2));
             } else {
                 engine.bsp_slice(&mut bsp, SLICE_HASHES);
+            }
+            if (t - last_clock).total_millis() >= 1_000 {
+                last_clock = t;
+                if let Some(meter) = clock_meter.as_mut() {
+                    if let Some(r) = meter.sample() {
+                        let _ = stats::with(|s| {
+                            s.clock_value = cpureport::clock_value(&r);
+                            s.clock_hint = cpureport::clock_hint(&r);
+                        });
+                    }
+                }
             }
             if (t - last_fan).total_millis() >= 1_000 {
                 last_fan = t;

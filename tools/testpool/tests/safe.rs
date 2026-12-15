@@ -36,6 +36,8 @@ fn a_crash_probing_the_super_io_chip_skips_the_probe_next_boot() {
     assert_eq!(after("", STEP_SUPERIO), "superio");
     assert_eq!(after("fan", STEP_SUPERIO), "fan,superio");
     assert!(has("superio", SUPERIO));
+    assert_eq!(after("", STEP_METER), "clockmeter");
+    assert!(has("fan,clockmeter", METER));
 }
 
 #[test]

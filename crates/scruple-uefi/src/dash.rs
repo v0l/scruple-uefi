@@ -57,6 +57,8 @@ pub struct Snapshot {
     pub memory: String,
     pub fan_note: String,
     pub fan_present: bool,
+    pub clock_value: String,
+    pub clock_hint: String,
     pub shares: Vec<ShareEntry>,
     pub log: Vec<String>,
 }
@@ -95,6 +97,8 @@ impl Snapshot {
             memory: s.memory.clone(),
             fan_note: s.fan_note.clone(),
             fan_present: s.fan_present,
+            clock_value: s.clock_value.clone(),
+            clock_hint: s.clock_hint.clone(),
             shares: s.shares.iter().take(SHARE_ROWS).cloned().collect(),
             log: s.last_log(LOG_ROWS).into_iter().map(String::from).collect(),
         }
@@ -183,6 +187,9 @@ impl MinerScreen {
         );
         let temp = s.temp_c.map_or("n/a".to_string(), |c| format!("{c:.0} C"));
         Self::stat(t, "Temperature", &temp, if s.sensor.is_empty() { "no sensor" } else { &s.sensor });
+        if !s.clock_value.is_empty() {
+            Self::stat(t, "Clock", &s.clock_value, &s.clock_hint);
+        }
         if s.fan_present {
             let fan = s.fan_rpm.map_or("n/a".to_string(), |r| format!("{r} rpm"));
             Self::stat(t, "Fan", &fan, &s.fan_note);
