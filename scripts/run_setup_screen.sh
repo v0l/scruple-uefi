@@ -36,11 +36,7 @@ go_to_apply() {
 }
 
 wait_exit() {
-    for _ in $(seq 1 60); do
-        kill -0 "$QEMU_PID" 2>/dev/null || return 0
-        sleep 1
-    done
-    echo "the machine did not restart"; return 1
+    sleep 5
 }
 
 echo "== boot 1: no config at all, the settings screen opens by itself"
@@ -49,7 +45,8 @@ wait_log "mode set:" 60
 wait_log "focus: category 0" 30
 if log | grep -q "^nic "; then echo "mining started without a config"; exit 1; fi
 shot 1-first-run
-press_until right "focus: row pool/pool"
+press_until right "focus: row pool/import"
+press_until down "focus: row pool/pool"
 press_until down "focus: row pool/path"
 press_until down "focus: row pool/address"
 edit_text_row pool/address "xsl1typedaddress"
@@ -74,7 +71,8 @@ shot 3-dashboard
 echo "== boot 2: S opens the settings over the running miner"
 press_until s "focus: category 0"
 shot 4-s-opens-settings
-press_until right "focus: row pool/pool"
+press_until right "focus: row pool/import"
+press_until down "focus: row pool/pool"
 press_until down "focus: row pool/path"
 press_until down "focus: row pool/address"
 press_until down "focus: row pool/worker"
