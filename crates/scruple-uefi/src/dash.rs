@@ -12,7 +12,11 @@ use glass_bench_uefi::run::Screen;
 use glass_bench_uefi::seam::LogSink;
 use glass_bench_widgets::{Align, Id, Look, Query, Responses, Role, Space, Tree, Ui};
 
-use crate::dash_text::{DESIGN_HEIGHT_DP, MAX_ROWS, MIN_WIDTH_DP, clock_text, duration_text, rate_text, rows_for, share_line, short_address};
+use crate::dash_status::{
+    IDLE, Level, event_level, phase_level, rate_fraction, share_badge, share_detail, share_level, temp_fraction, temp_level,
+    thread_fraction,
+};
+use crate::dash_text::{DESIGN_HEIGHT_DP, MAX_ROWS, MIN_WIDTH_DP, clock_text, duration_text, rate_text, rows_for, short_address};
 use crate::redraw::Watch;
 use crate::stats::{ShareEntry, Stats};
 
@@ -61,6 +65,8 @@ pub struct Snapshot {
     pub fan_present: bool,
     pub clock_value: String,
     pub clock_hint: String,
+    pub temp_target_c: i32,
+    pub temp_crit_c: i32,
     pub shares: Vec<ShareEntry>,
     pub log: Vec<String>,
 }
@@ -101,6 +107,8 @@ impl Snapshot {
             fan_present: s.fan_present,
             clock_value: s.clock_value.clone(),
             clock_hint: s.clock_hint.clone(),
+            temp_target_c: s.temp_target_c,
+            temp_crit_c: s.temp_crit_c,
             shares: s.shares.iter().take(SHARE_ROWS).cloned().collect(),
             log: s.last_log(LOG_ROWS).into_iter().map(String::from).collect(),
         }
@@ -152,12 +160,18 @@ impl MinerScreen {
         self.ui.is_animating()
     }
 
-    fn stat(t: &mut Tree, title: &str, value: &str, hint: &str) {
+    fn stat(t: &mut Tree, title: &str, value: &str, hint: &str, level: Level, fraction: Option<f32>) {
         t.col().gap(Space::Xs).pad(Space::Md).align(Align::Stretch).flex(1.0).surface(glass_bench_widgets::Surface::Raised);
-        t.label(title).role(Role::Hint).wrap_lines(1);
+        t.row().gap(Space::Sm).align(Align::Center);
+        t.tile("").tint(level.rgb()).size(12.0, 12.0);
+        t.label(title).role(Role::Hint).wrap_lines(1).flex(1.0);
+        t.end();
         t.label(value).role(Role::Title).wrap_lines(1);
+        if let Some(f) = fraction {
+            t.progress(f).h(8.0);
+        }
         if !hint.is_empty() {
-            t.label(hint).role(Role::Hint).wrap_lines(1);
+            t.label(hint).role(Role::Hint).dim().wrap_lines(1);
         }
         t.end();
     }
@@ -168,39 +182,65 @@ impl MinerScreen {
         t.col().gap(Space::Sm).pad(Space::Md).align(Align::Stretch);
         t.row().gap(Space::Md).align(Align::Center);
         t.label("scruple-uefi").role(Role::Title).flex(1.0);
-        t.label(&s.status).role(Role::Hint);
-        t.label(&clock_text(s.unix_time)).role(Role::Hint);
+        let phase = phase_level(&s.status);
+        t.row().gap(Space::Sm).align(Align::Center);
+        t.tile("").tint(phase.rgb()).size(14.0, 14.0);
+        t.label(&s.status).role(Role::Body);
         t.end();
-        t.label(&format!("{}  as {}  {}", s.pool, s.worker, short_address(&s.address)))
+        t.badge(&clock_text(s.unix_time)).tint(IDLE).pad_xy(Space::Md, Space::Xs).text_size(18.0);
+        t.end();
+        t.row().gap(Space::Sm).align(Align::Center);
+        t.badge(&s.worker).tint(IDLE).pad_xy(Space::Md, Space::Xs).text_size(18.0);
+        t.label(&format!("{}  {}", s.pool, short_address(&s.address)))
             .role(Role::Hint)
-            .wrap_lines(1);
+            .wrap_lines(1)
+            .flex(1.0);
+        t.end();
         let machine = crate::sysinfo::summary_line(&s.machine, &s.cpu, &s.memory);
         if !machine.is_empty() {
             t.label(&machine).role(Role::Hint).dim().wrap_lines(2);
         }
 
         t.row().gap(Space::Sm).align(Align::Stretch);
-        Self::stat(t, "Hashrate", &rate_text(s.hps), &format!("best {}", rate_text(s.best)));
+        Self::stat(
+            t,
+            "Hashrate",
+            &rate_text(s.hps),
+            &format!("best {}", rate_text(s.best)),
+            if s.hps > 0.0 { Level::Good } else { Level::Idle },
+            Some(rate_fraction(s.hps, s.best)),
+        );
         Self::stat(
             t,
             "Shares",
             &format!("{} ok", s.accepted),
             &format!("{} rej, {} blk", s.rejected, s.blocks),
+            share_level(s.accepted, s.rejected),
+            None,
         );
         let temp = s.temp_c.map_or("n/a".to_string(), |c| format!("{c:.0} C"));
-        Self::stat(t, "Temperature", &temp, if s.sensor.is_empty() { "no sensor" } else { &s.sensor });
+        Self::stat(
+            t,
+            "Temperature",
+            &temp,
+            if s.sensor.is_empty() { "no sensor" } else { &s.sensor },
+            temp_level(s.temp_c, s.temp_target_c, s.temp_crit_c),
+            s.temp_c.map(|_| temp_fraction(s.temp_c, s.temp_crit_c)),
+        );
         if !s.clock_value.is_empty() {
-            Self::stat(t, "Clock", &s.clock_value, &s.clock_hint);
+            Self::stat(t, "Clock", &s.clock_value, &s.clock_hint, Level::Good, None);
         }
         if s.fan_present {
             let fan = s.fan_rpm.map_or("n/a".to_string(), |r| format!("{r} rpm"));
-            Self::stat(t, "Fan", &fan, &s.fan_note);
+            Self::stat(t, "Fan", &fan, &s.fan_note, if s.fan_rpm.is_some() { Level::Good } else { Level::Idle }, None);
         }
         Self::stat(
             t,
             "Threads",
             &format!("{} / {}", s.active, s.cores),
             &if s.full_mem { "full memory" } else { "light" }.to_string(),
+            if s.active == 0 { Level::Bad } else { Level::Good },
+            Some(thread_fraction(s.active, s.cores)),
         );
         t.end();
 
@@ -233,7 +273,11 @@ impl MinerScreen {
         t.scroll(SHARE_LIST).align(Align::Stretch).flex(1.0);
         t.col().gap(Space::Xs).align(Align::Stretch);
         for e in s.shares.iter().take(rows) {
-            t.label(&share_line(e, s.unix_time)).role(Role::Hint).wrap_lines(1);
+            let (word, level) = share_badge(e);
+            t.row().gap(Space::Md).align(Align::Center);
+            t.badge(word).tint(level.rgb()).w(84.0).pad_xy(Space::Sm, Space::None).text_size(15.0);
+            t.label(&share_detail(e, s.unix_time)).role(Role::Hint).wrap_lines(1).flex(1.0);
+            t.end();
         }
         t.end();
         t.end();
@@ -243,24 +287,32 @@ impl MinerScreen {
         t.scroll(EVENT_LIST).align(Align::Stretch).flex(1.0);
         t.col().gap(Space::Xs).align(Align::Stretch);
         for l in s.log.iter().rev().take(rows) {
-            t.label(l).role(Role::Hint).wrap_lines(1);
+            t.row().gap(Space::Sm).align(Align::Center);
+            t.tile("").tint(event_level(l).rgb()).size(10.0, 10.0);
+            t.label(l).role(Role::Hint).wrap_lines(1).flex(1.0);
+            t.end();
         }
         t.end();
         t.end();
         t.end();
         t.end();
 
-        t.label(&format!(
-            "up {}   height {}   difficulty {}   avg {}   reconnects {}   ip {}   S for settings",
-            duration_text(s.uptime_secs),
-            s.height,
-            s.difficulty,
-            rate_text(s.average),
-            s.reconnects,
-            if s.ip.is_empty() { "none" } else { &s.ip },
-        ))
-        .role(Role::Hint)
-        .wrap_lines(1);
+        t.row().gap(Space::Md).align(Align::Center);
+        for (name, value) in [
+            ("up", duration_text(s.uptime_secs)),
+            ("height", s.height.to_string()),
+            ("difficulty", s.difficulty.to_string()),
+            ("avg", rate_text(s.average)),
+            ("reconnects", s.reconnects.to_string()),
+            ("ip", if s.ip.is_empty() { "none".to_string() } else { s.ip.clone() }),
+        ] {
+            t.label(name).role(Role::Hint).dim();
+            t.label(&value).role(Role::Hint);
+        }
+        t.spacer();
+        t.badge("S").tint(IDLE).pad_xy(Space::Md, Space::Xs).text_size(18.0);
+        t.label("settings").role(Role::Hint);
+        t.end();
         t.end();
     }
 

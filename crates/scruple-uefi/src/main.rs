@@ -18,6 +18,7 @@ mod cpureport;
 mod dash;
 mod dash_run;
 mod dash_text;
+mod dash_status;
 mod fan;
 mod glass_setup;
 mod guard;
@@ -436,6 +437,8 @@ fn mine(
     let _ = stats::with(|s| {
         s.cores = workers;
         s.active = workers;
+        s.temp_target_c = cfg.temp_max;
+        s.temp_crit_c = cfg.temp_crit;
         s.status = String::from("selftest");
     });
     let info = machine::read();
