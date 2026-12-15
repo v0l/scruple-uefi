@@ -27,6 +27,10 @@ impl SnpDevice {
     pub fn open() -> uefi::Result<Self> {
         net_step("looking for network handles");
         let mut handles = boot::find_handles::<SimpleNetwork>().unwrap_or_default();
+        say!("net: {} network handle(s) before connecting anything", handles.len());
+        for d in network_pci_devices() {
+            say!("net: pci network device {} at {}", d.id, d.path);
+        }
         if handles.is_empty() {
             net_step("no handle yet, connecting all firmware drivers");
             connect_all();
@@ -120,32 +124,63 @@ struct PciIo(uefi_raw::protocol::pci::io::PciIoProtocol);
 
 const PCI_CLASS_NETWORK: u8 = 0x02;
 
-fn pci_class(io: &mut PciIo) -> Option<u8> {
+fn pci_config_u32(io: &mut PciIo, offset: u32) -> Option<u32> {
     use uefi_raw::protocol::pci::io::PciIoProtocolWidth;
     let mut word: u32 = 0;
     let this: *mut uefi_raw::protocol::pci::io::PciIoProtocol = &mut io.0;
     let status = unsafe {
-        ((*this).pci.read)(this, PciIoProtocolWidth::UINT32, 8, 1, (&mut word as *mut u32).cast())
+        ((*this).pci.read)(this, PciIoProtocolWidth::UINT32, offset, 1, (&mut word as *mut u32).cast())
     };
-    if status.is_success() { Some((word >> 24) as u8) } else { None }
+    if status.is_success() { Some(word) } else { None }
+}
+
+struct NetPci {
+    handle: uefi::Handle,
+    id: alloc::string::String,
+    path: alloc::string::String,
+}
+
+fn network_pci_devices() -> Vec<NetPci> {
+    let mut out = Vec::new();
+    for h in boot::find_handles::<PciIo>().unwrap_or_default() {
+        let Ok(mut io) = boot::open_protocol_exclusive::<PciIo>(h) else { continue };
+        let Some(class_word) = pci_config_u32(&mut io, 8) else { continue };
+        if (class_word >> 24) as u8 != PCI_CLASS_NETWORK {
+            continue;
+        }
+        let Some(id_word) = pci_config_u32(&mut io, 0) else { continue };
+        let id = crate::safe::pci_id((id_word & 0xffff) as u16, (id_word >> 16) as u16);
+        out.push(NetPci { handle: h, id, path: path_text(h) });
+    }
+    out
+}
+
+fn network_handle_count() -> usize {
+    boot::find_handles::<SimpleNetwork>().map(|h| h.len()).unwrap_or(0)
 }
 
 fn connect_network_controllers() -> usize {
-    let handles = boot::find_handles::<PciIo>().unwrap_or_default();
-    let total = handles.len();
+    let disabled = crate::guard::disabled_features();
+    let devices = network_pci_devices();
+    say!("net: {} PCI network controller(s) found", devices.len());
+    for d in &devices {
+        say!("net: pci {} at {}", d.id, d.path);
+    }
     let mut connected = 0;
-    for (n, h) in handles.into_iter().enumerate() {
-        let class = match boot::open_protocol_exclusive::<PciIo>(h) {
-            Ok(mut io) => pci_class(&mut io),
-            Err(_) => None,
-        };
-        if class != Some(PCI_CLASS_NETWORK) {
+    for d in &devices {
+        if crate::safe::has(&disabled, &crate::safe::pci_skip_feature(&d.id)) {
+            say!("net: skipping pci {}, an earlier boot died connecting it. Delete saved settings to try again", d.id);
             continue;
         }
-        let path = path_text(h);
-        crate::guard::breadcrumb(&alloc::format!("net: connecting pci device {n} of {total} {path}"));
-        let _ = boot::connect_controller(h, &[], None, true);
+        crate::guard::risky(&crate::safe::pci_step(&d.id), || {
+            let _ = boot::connect_controller(d.handle, &[], None, true);
+        });
         connected += 1;
+        let handles = network_handle_count();
+        say!("net: after connecting pci {}: {} network handle(s)", d.id, handles);
+        if handles > 0 {
+            break;
+        }
     }
     connected
 }

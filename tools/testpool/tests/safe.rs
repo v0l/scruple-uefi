@@ -37,6 +37,17 @@ fn a_crash_starting_the_other_cores_leaves_the_boot_processor_mining() {
 }
 
 #[test]
+fn a_crash_connecting_one_pci_network_device_skips_only_that_device_next_boot() {
+    let step = pci_step(&pci_id(0x15b3, 0x6340));
+    assert_eq!(after("", &step), "skip-pci-15b3:6340");
+    let both = after(&after("", &step), &pci_step(&pci_id(0x8086, 0x1533)));
+    assert_eq!(both, "skip-pci-15b3:6340,skip-pci-8086:1533");
+    assert_eq!(after(&both, &step), both);
+    assert!(has(&both, &pci_skip_feature("15b3:6340")));
+    assert!(!has(&both, &pci_skip_feature("8086:1539")));
+}
+
+#[test]
 fn features_accumulate_without_repeating() {
     let a = after("", STEP_FAN);
     let b = after(&a, STEP_SENSOR);

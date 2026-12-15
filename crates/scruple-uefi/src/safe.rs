@@ -16,6 +16,21 @@ pub const THERMAL: &str = "thermal";
 pub const FAN: &str = "fan";
 pub const CORES: &str = "cores";
 
+const PCI_STEP_PREFIX: &str = "connecting pci ";
+const PCI_SKIP_PREFIX: &str = "skip-pci-";
+
+pub fn pci_id(vendor: u16, device: u16) -> String {
+    alloc::format!("{vendor:04x}:{device:04x}")
+}
+
+pub fn pci_step(id: &str) -> String {
+    alloc::format!("{PCI_STEP_PREFIX}{id}")
+}
+
+pub fn pci_skip_feature(id: &str) -> String {
+    alloc::format!("{PCI_SKIP_PREFIX}{id}")
+}
+
 pub fn crashed_step(previous_state: Option<&str>) -> Option<&str> {
     previous_state.and_then(|s| s.strip_prefix("running:"))
 }
@@ -51,6 +66,7 @@ pub fn merge(existing: &str, previous_state: Option<&str>) -> String {
         Some(STEP_SENSOR) => add(existing, THERMAL),
         Some(STEP_FAN) => add(existing, FAN),
         Some(STEP_CORES) => add(existing, CORES),
+        Some(s) if s.starts_with(PCI_STEP_PREFIX) => add(existing, &pci_skip_feature(&s[PCI_STEP_PREFIX.len()..])),
         _ => String::from(existing),
     }
 }
