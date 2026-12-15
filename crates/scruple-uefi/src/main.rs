@@ -7,6 +7,7 @@ extern crate alloc;
 mod stats;
 mod clock;
 mod app;
+mod bootlog;
 mod conf;
 mod dash;
 mod dash_run;
@@ -230,7 +231,12 @@ fn wait_for_settings(cfg: &mut conf::Config) {
 #[entry]
 fn main() -> Status {
     uefi::helpers::init().unwrap();
+    let log_drive = bootlog::start();
     say!("scruple-uefi: UEFI app, no kernel, no bootloader");
+    match log_drive {
+        Some(i) => say!("bootlog: writing scruple-boot.log on volume {i}"),
+        None => say!("bootlog: no writable volume for scruple-boot.log"),
+    }
     let (loaded, _file_cfg, notice) = load_config();
     if let Some(step) = &loaded.crash_at {
         guard::set_crash_at(step);

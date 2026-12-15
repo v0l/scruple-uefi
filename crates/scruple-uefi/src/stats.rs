@@ -302,6 +302,7 @@ pub fn emit(line: &str) {
     if console_enabled() {
         uefi::println!("{}", line);
     }
+    crate::bootlog::line(line);
     log_line(line);
 }
 

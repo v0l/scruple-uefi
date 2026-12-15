@@ -4,7 +4,7 @@ use core::time::Duration;
 
 use alloc::string::String;
 use uefi::runtime::{self, ResetType, VariableAttributes, VariableVendor};
-use uefi::{boot, cstr16, guid, println, Status};
+use uefi::{boot, cstr16, guid, Status};
 
 const VENDOR: VariableVendor = VariableVendor(guid!("5c0f0000-6d69-6e65-7273-637275706c65"));
 const WATCHDOG_CODE: u64 = 0x5C0F_0001;
@@ -29,17 +29,17 @@ pub fn start(watchdog_secs: u64) -> Option<String> {
     WATCHDOG_SECS.store(watchdog_secs, Ordering::Relaxed);
     let previous = read_state();
     match previous.as_deref() {
-        None => println!("guard: first boot, no earlier run recorded"),
-        Some("clean") => println!("guard: previous run exited cleanly"),
-        Some("running") => println!("guard: previous run did not finish cleanly (watchdog reset or power loss)"),
-        Some(s) if s.starts_with("running:") => println!("guard: previous run died during: {}", &s[8..]),
-        Some(s) if s.starts_with("panic") => println!("guard: previous run ended in a panic: {}", &s[5..].trim_start_matches(':')),
-        Some(other) => println!("guard: previous run state {other}"),
+        None => crate::say!("guard: first boot, no earlier run recorded"),
+        Some("clean") => crate::say!("guard: previous run exited cleanly"),
+        Some("running") => crate::say!("guard: previous run did not finish cleanly (watchdog reset or power loss)"),
+        Some(s) if s.starts_with("running:") => crate::say!("guard: previous run died during: {}", &s[8..]),
+        Some(s) if s.starts_with("panic") => crate::say!("guard: previous run ended in a panic: {}", &s[5..].trim_start_matches(':')),
+        Some(other) => crate::say!("guard: previous run state {other}"),
     }
     write_state("running");
     feed();
     if watchdog_secs > 0 {
-        println!("guard: watchdog armed for {watchdog_secs} s");
+        crate::say!("guard: watchdog armed for {watchdog_secs} s");
     }
     previous
 }
@@ -51,10 +51,11 @@ pub fn set_crash_at(step: &str) {
 }
 
 pub fn breadcrumb(step: &str) {
+    crate::bootlog::line(&alloc::format!("step: {step}"));
     write_state(&alloc::format!("running:{step}"));
     let p = CRASH_AT.load(Ordering::Acquire);
     if !p.is_null() && unsafe { &*p } == step {
-        println!("crash test: hanging at '{step}', the watchdog should reset");
+        crate::say!("crash test: hanging at '{step}', the watchdog should reset");
         loop {
             core::hint::spin_loop();
         }
@@ -111,6 +112,7 @@ pub fn mark_crash_test_fired() {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
+    crate::bootlog::line(&alloc::format!("PANIC {info}"));
     crate::dash_run::show_failure(&alloc::format!("panic: {info}"));
     let mut summary = String::from("panic:");
     if let Some(loc) = info.location() {
@@ -119,7 +121,7 @@ fn panic(info: &PanicInfo) -> ! {
         summary.push_str(&alloc::format!("{}", loc.line()));
     }
     write_state(&summary);
-    println!("rebooting in {PANIC_READ_SECS} seconds");
+    crate::say!("rebooting in {PANIC_READ_SECS} seconds");
     boot::stall(Duration::from_secs(PANIC_READ_SECS));
     runtime::reset(ResetType::COLD, Status::ABORTED, None);
     loop {

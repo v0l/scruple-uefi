@@ -2,13 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib_qemu_ui.sh
-CONF=${CONF:-/tmp/sat-server.conf}
 setup_esp
-cp "$CONF" "$ESP/scruple.conf"
-CPUS=${CPUS:-4}
-MEM=${MEM:-6144}
 start_qemu
-sleep "${WAIT:-60}"
-shot satconf
-log | tail -60
+sleep "${WAIT:-40}"
 stop_qemu
+test -s "$ESP/scruple-boot.log" || { echo "no scruple-boot.log written"; exit 1; }
+cat "$ESP/scruple-boot.log"
+grep -q "step: cores started" "$ESP/scruple-boot.log" || { echo "boot log stops early"; exit 1; }
+echo BOOTLOG OK
