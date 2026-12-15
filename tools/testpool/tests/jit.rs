@@ -12,7 +12,7 @@ use jit::*;
 
 #[test]
 fn every_failure_names_the_bios_execution_setting_or_an_unsupported_machine() {
-    for f in [JitFailure::NoExecutableMemory, JitFailure::VmNotCreated, JitFailure::WrongHash { got: String::from("00aa") }, JitFailure::CrashedLastBoot] {
+    for f in [JitFailure::NoExecutableMemory, JitFailure::VmNotCreated, JitFailure::WrongHash { got: String::from("00aa"), again: vec![], flags: 0x2a }, JitFailure::CrashedLastBoot] {
         let t = failure_text(&f);
         assert!(t.contains("not supported") || t.contains("BIOS"), "{t}");
         assert!(t.contains("Press any key"), "{t}");
@@ -30,9 +30,22 @@ fn the_text_for_a_crash_in_the_last_boot_says_so_and_points_at_the_execute_setti
 
 #[test]
 fn a_wrong_hash_shows_the_first_bytes_so_the_report_can_be_compared() {
-    let t = failure_text(&JitFailure::WrongHash { got: String::from("deadbeef0102030405") });
+    let t = failure_text(&JitFailure::WrongHash { got: String::from("deadbeef0102030405"), again: vec![], flags: 0x2a });
     assert!(t.contains("deadbeef01020304"), "{t}");
     assert!(!t.contains("0405"), "{t}");
+    assert!(t.contains("639183aae1bf4c9a"), "{t}");
+    assert!(t.contains("0x2a"), "{t}");
+}
+
+#[test]
+fn repeat_runs_say_whether_the_wrong_result_is_stable_or_changing() {
+    let same = failure_text(&JitFailure::WrongHash { got: String::from("aaaa"), again: vec![String::from("aaaa"), String::from("aaaa")], flags: 0x2a });
+    assert!(same.contains("same every time"), "{same}");
+    let varies = failure_text(&JitFailure::WrongHash { got: String::from("aaaa"), again: vec![String::from("bbbb"), String::from("aaaa")], flags: 0x2a });
+    assert!(varies.contains("changes from run to run"), "{varies}");
+    assert!(varies.contains("bbbb"), "{varies}");
+    let none = failure_text(&JitFailure::WrongHash { got: String::from("aaaa"), again: vec![], flags: 0x2a });
+    assert!(!none.contains("every time") && !none.contains("changes"), "{none}");
 }
 
 #[test]
@@ -63,6 +76,6 @@ fn a_remembered_jit_crash_becomes_the_crashed_failure_and_nothing_else_does() {
 #[test]
 fn the_check_passes_only_when_the_hash_matches_the_known_vector() {
     assert_eq!(judge(Some(String::from(KNOWN_HASH))), Ok(()));
-    assert_eq!(judge(Some(String::from("0000"))), Err(JitFailure::WrongHash { got: String::from("0000") }));
+    assert_eq!(judge(Some(String::from("0000"))), Err(JitFailure::WrongHash { got: String::from("0000"), again: vec![], flags: 0 }));
     assert_eq!(judge(None), Err(JitFailure::VmNotCreated));
 }
