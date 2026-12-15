@@ -42,6 +42,7 @@ pub struct AppScreen {
     notice: String,
     action: Action,
     cursor: Option<(f32, f32)>,
+    switched: bool,
 }
 
 impl AppScreen {
@@ -56,6 +57,7 @@ impl AppScreen {
             notice: String::from(notice),
             action: Action::None,
             cursor: None,
+            switched: true,
         };
         if start_in_settings {
             app.open_settings();
@@ -84,11 +86,13 @@ impl AppScreen {
             .with_notice(&self.notice);
         self.settings = Some(s);
         self.mode = Mode::Settings;
+        self.switched = true;
     }
 
     fn close_settings(&mut self) {
         self.settings = None;
         self.mode = Mode::Dashboard;
+        self.switched = true;
     }
 
     pub fn needs_setup(&self) -> bool {
@@ -162,6 +166,21 @@ impl Screen for AppScreen {
         match (&self.mode, self.settings.as_mut()) {
             (Mode::Settings, Some(s)) => s.request_finish(),
             _ => {}
+        }
+    }
+
+    fn take_repaint(&mut self) -> bool {
+        let switched = core::mem::replace(&mut self.switched, false);
+        match (&self.mode, self.settings.as_mut()) {
+            (Mode::Settings, Some(s)) => s.take_repaint() || switched,
+            _ => self.dash.take_repaint() || switched,
+        }
+    }
+
+    fn next_wake(&self) -> Option<f32> {
+        match (&self.mode, &self.settings) {
+            (Mode::Settings, Some(s)) => s.next_wake(),
+            _ => self.dash.next_wake(),
         }
     }
 

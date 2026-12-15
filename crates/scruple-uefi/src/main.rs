@@ -21,6 +21,7 @@ mod miner;
 mod miner_math;
 mod net;
 mod pool;
+mod redraw;
 mod retry;
 mod safe;
 mod sensors;

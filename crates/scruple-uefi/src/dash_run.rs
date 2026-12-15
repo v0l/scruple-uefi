@@ -17,7 +17,7 @@ use crate::glass_setup::Persist;
 use crate::stats;
 use crate::store;
 
-const FRAME_EVERY_MS: f32 = 250.0;
+const FRAME_EVERY_MS: f32 = 50.0;
 const SETTINGS_FRAME_EVERY_MS: f32 = 30.0;
 
 struct NvramPersist;
@@ -55,7 +55,7 @@ pub fn install(cfg: &Config, force_blt: bool, settings_first: bool, notice: &str
         Some((w, h)) => Wanted::Size(w, h),
         None => Wanted::Largest,
     };
-    let display = match start(Options { wanted, force_blt, quit_after: None }) {
+    let mut display = match start(Options { wanted, force_blt, quit_after: None }) {
         Ok(d) => d,
         Err(_) => {
             say!("display: no graphics output, showing the log on the console");
@@ -64,6 +64,7 @@ pub fn install(cfg: &Config, force_blt: bool, settings_first: bool, notice: &str
     };
     let screen = AppScreen::new(cfg.clone(), display.w, display.h, settings_first, persist, notice);
     stats::set_console(false);
+    display.set_overlay(false);
     let boxed = Box::new(Dashboard { display, screen, last_ms: f32::MIN, open: true });
     INSTANCE.store(Box::into_raw(boxed), Ordering::Release);
     stats::set_busy_hook(dataset_progress);

@@ -13,6 +13,7 @@ use glass_bench_uefi::seam::LogSink;
 use glass_bench_widgets::{Align, Id, Look, Query, Responses, Role, Space, Tree, Ui};
 
 use crate::dash_text::{MAX_ROWS, clock_text, duration_text, rate_text, rows_for, share_line, short_address};
+use crate::redraw::Watch;
 use crate::stats::{ShareEntry, Stats};
 
 const MAIN: u32 = 0;
@@ -23,7 +24,7 @@ const HASH_CHART: Id = Id::new("dash-hashrate");
 const TEMP_CHART: Id = Id::new("dash-temp");
 const FAN_CHART: Id = Id::new("dash-fan");
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Snapshot {
     pub status: String,
     pub pool: String,
@@ -96,6 +97,7 @@ pub struct MinerScreen {
     ui: Ui,
     nav: NavStack<u32>,
     pub snapshot: Snapshot,
+    watch: Watch<Snapshot>,
     cursor: Option<(f32, f32)>,
     size: (f32, f32),
     height_dp: f32,
@@ -111,6 +113,7 @@ impl MinerScreen {
             ui: Ui::new(Look::cinema().with_quality(glass_bench_paint::Quality::Low), scale),
             nav: NavStack::new(MAIN),
             snapshot: Snapshot::default(),
+            watch: Watch::new(),
             cursor: None,
             size: (w as f32, h as f32),
             frames: 0,
@@ -119,7 +122,20 @@ impl MinerScreen {
     }
 
     pub fn refresh(&mut self, stats: &Stats) {
-        self.snapshot = Snapshot::of(stats);
+        self.watch.observe(Snapshot::of(stats));
+        if let Some(s) = self.watch.current() {
+            if *s != self.snapshot {
+                self.snapshot = s.clone();
+            }
+        }
+    }
+
+    pub fn take_repaint(&mut self) -> bool {
+        self.watch.take()
+    }
+
+    pub fn animating(&self) -> bool {
+        self.ui.is_animating()
     }
 
     fn stat(t: &mut Tree, title: &str, value: &str, hint: &str) {
@@ -271,6 +287,14 @@ impl Screen for MinerScreen {
     }
 
     fn request_finish(&mut self) {}
+
+    fn take_repaint(&mut self) -> bool {
+        MinerScreen::take_repaint(self)
+    }
+
+    fn next_wake(&self) -> Option<f32> {
+        if self.animating() { Some(0.0) } else { None }
+    }
 
     fn notes(&mut self, _log: &mut dyn LogSink) {}
 

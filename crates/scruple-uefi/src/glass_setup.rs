@@ -415,6 +415,22 @@ impl Screen for SetupScreen {
 }
 
 impl SetupScreen {
+    pub fn take_repaint(&mut self) -> bool {
+        false
+    }
+
+    pub fn next_wake(&self) -> Option<f32> {
+        if self.ui.is_animating() {
+            Some(0.0)
+        } else if self.editing.is_some() {
+            Some(0.5)
+        } else {
+            None
+        }
+    }
+}
+
+impl SetupScreen {
     fn focus_name(&self, focus: Option<Id>) -> String {
         let Some(f) = focus else {
             return "none".to_string();
