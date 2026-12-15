@@ -154,6 +154,8 @@ pub fn intel_report(tsc_hz: u64) -> alloc::string::String {
         hwp_enable: hwp_on,
         hwp_cap: read(hwp_enabled, 0x771),
         hwp_request: read(hwp_enabled, 0x774),
+        misc_enable: read(true, 0x1A0),
+        perf_ctl: read(true, 0x199),
         clocks,
         tsc_hz,
     })

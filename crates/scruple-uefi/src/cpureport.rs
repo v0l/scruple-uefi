@@ -12,6 +12,8 @@ pub struct Raw {
     pub hwp_enable: Option<u64>,
     pub hwp_cap: Option<u64>,
     pub hwp_request: Option<u64>,
+    pub misc_enable: Option<u64>,
+    pub perf_ctl: Option<u64>,
     pub clocks: Option<Clocks>,
     pub tsc_hz: u64,
 }
@@ -85,6 +87,13 @@ pub fn report(raw: &Raw) -> String {
         if lowest != 0 {
             out.push_str(&ratio_line("lowest clock", lowest));
         }
+    }
+    if let Some(m) = raw.misc_enable {
+        out.push_str(&format!("turbo boost: {}\n", if m & (1 << 38) != 0 { "disabled by the BIOS" } else { "allowed" }));
+        out.push_str(&format!("speedstep: {}\n", if m & (1 << 16) != 0 { "enabled" } else { "disabled" }));
+    }
+    if let Some(c) = raw.perf_ctl {
+        out.push_str(&ratio_line("asked for by the control register", (c >> 8) & 0xff));
     }
     if let Some(s) = raw.perf_status {
         out.push_str(&ratio_line("requested now (perf status)", (s >> 8) & 0xff));

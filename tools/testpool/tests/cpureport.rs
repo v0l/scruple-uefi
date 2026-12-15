@@ -27,6 +27,8 @@ fn a_report_names_every_limit_that_can_hold_the_clock_down() {
         hwp_enable: Some(1),
         hwp_cap: Some(51 | (38 << 8) | (8 << 16) | (8 << 24)),
         hwp_request: Some(8 | (8 << 8) | (255 << 24)),
+        misc_enable: None,
+        perf_ctl: None,
         clocks: Some(Clocks { aperf: 210, mperf: 1000 }),
         tsc_hz: 3_800_000_000,
     };
@@ -58,6 +60,21 @@ fn a_cpu_with_nothing_readable_still_gives_a_report_that_says_so() {
 fn an_unset_temperature_target_means_a_hundred_degree_limit() {
     let raw = Raw { therm_status: Some((1 << 31) | (60 << 16)), ..Raw::default() };
     assert!(report(&raw).contains("so 40 C (tjmax 100)"));
+}
+
+#[test]
+fn the_report_says_whether_the_bios_switched_turbo_or_speedstep_off_and_what_is_asked_for() {
+    let raw = Raw { misc_enable: Some((1 << 38) | (1 << 16)), perf_ctl: Some(38 << 8), ..Raw::default() };
+    let t = report(&raw);
+    assert!(t.contains("turbo boost: disabled by the BIOS"), "{t}");
+    assert!(t.contains("speedstep: enabled"), "{t}");
+    assert!(t.contains("asked for by the control register: ratio 38 (3800 MHz)"), "{t}");
+    let on = Raw { misc_enable: Some(1 << 16), ..Raw::default() };
+    let t = report(&on);
+    assert!(t.contains("turbo boost: allowed"), "{t}");
+    let off = Raw { misc_enable: Some(0), ..Raw::default() };
+    assert!(report(&off).contains("speedstep: disabled"), "{}", report(&off));
+    assert!(!report(&Raw::default()).contains("turbo boost"));
 }
 
 #[test]
