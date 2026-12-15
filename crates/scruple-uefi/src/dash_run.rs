@@ -88,6 +88,7 @@ pub fn restart_with(action: Action) -> Option<Config> {
         }
         Action::Reset => match store::reset() {
             Ok(()) => {
+                crate::guard::clear_disabled();
                 say!("config: saved settings deleted, restarting the miner");
                 crate::load_config().1
             }

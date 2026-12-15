@@ -30,7 +30,7 @@ It redraws about four times a second and keeps drawing while the 2 GB dataset bu
 
 Settings are saved in UEFI NVRAM under this app's own variables, so they survive reboots and do not touch anything else in the firmware. They win over `scruple.conf`. Delete saved settings in the Apply category to go back to the file.
 
-You can also put a `scruple.conf` next to the boot file. See `configs/example.conf`.
+You can also put a `scruple.conf` in the root of any drive, not just the boot one. The app reads every drive, and a broken file on one does not hide a good one on another. The Import row on the Pool page reads them again while mining. Fan speed is read from the embedded controller; set the registers with `fan_ec=LOW:HIGH` or turn it off with `fan_ec=off`. See `configs/example.conf`.
 
 ```
 pool=wss://pool.example.org:443
