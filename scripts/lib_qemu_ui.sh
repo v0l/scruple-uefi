@@ -32,7 +32,7 @@ start_qemu() {
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
         -drive if=pflash,format=raw,file="$ESP/vars.fd" \
         -drive format=raw,file=fat:rw:"$ESP" \
-        -netdev user,id=n0 -device e1000,netdev=n0 \
+        ${NIC_ARGS:--netdev user,id=n0 -device e1000,netdev=n0} \
         -device VGA,id=vga,xres="$W",yres="$H" -device qemu-xhci -device usb-kbd \
         -display none -serial file:"$ESP/serial.log" \
         -monitor unix:"$MON",server,nowait -no-reboot > "$ESP/qemu.log" 2>&1 &

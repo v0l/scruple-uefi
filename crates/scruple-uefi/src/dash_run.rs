@@ -173,6 +173,7 @@ struct FailureScreen {
     text: String,
     size: (f32, f32),
     dismissed: bool,
+    fresh: bool,
 }
 
 impl Screen for FailureScreen {
@@ -181,15 +182,16 @@ impl Screen for FailureScreen {
             self.dismissed = true;
         }
         let (w, h) = self.size;
+        let scale = (w / 1280.0).max(1.0);
         let mut p = Painter::new(w, h);
         p.fill(Rect::new(0.0, 0.0, w, h), 0.0, Color::BLACK);
         let white = Color::WHITE;
-        let mut title = TextStyle::new(28.0, 700, white);
+        let mut title = TextStyle::new(28.0 * scale, 700, white);
         title.max_width = Some(w - 48.0);
         p.text(24.0, 24.0, "scruple-uefi stopped", title);
-        let mut body = TextStyle::new(18.0, 400, white);
+        let mut body = TextStyle::new(20.0 * scale, 400, white);
         body.max_width = Some(w - 48.0);
-        p.text(24.0, 80.0, &self.text, body);
+        p.text(24.0, 24.0 + 64.0 * scale, &self.text, body);
         p
     }
     fn in_field(&self) -> bool {
@@ -202,6 +204,9 @@ impl Screen for FailureScreen {
     fn request_finish(&mut self) {
         self.dismissed = true;
     }
+    fn take_repaint(&mut self) -> bool {
+        core::mem::replace(&mut self.fresh, false)
+    }
     fn notes(&mut self, _log: &mut dyn glass_bench_uefi::seam::LogSink) {}
     fn heartbeat(&self) -> String {
         String::new()
@@ -209,17 +214,23 @@ impl Screen for FailureScreen {
 }
 
 pub fn show_failure(text: &str) {
+    let p = INSTANCE.load(Ordering::Acquire);
+    if p.is_null() {
+        system::with_stdout(|o| {
+            let _ = o.clear();
+            let _ = o.enable_cursor(false);
+        });
+        uefi::println!("scruple-uefi stopped");
+        uefi::println!("{text}");
+        return;
+    }
     system::with_stdout(|o| {
-        let _ = o.clear();
         let _ = o.enable_cursor(false);
     });
-    uefi::println!("scruple-uefi stopped");
-    uefi::println!("{text}");
-    let p = INSTANCE.load(Ordering::Acquire);
-    if !p.is_null() {
+    {
         let d = unsafe { &mut *p };
         d.open = false;
-        let mut screen = FailureScreen { text: String::from(text), size: (d.display.w as f32, d.display.h as f32), dismissed: false };
+        let mut screen = FailureScreen { text: String::from(text), size: (d.display.w as f32, d.display.h as f32), dismissed: false, fresh: true };
         d.display.step(&mut screen);
     }
 }

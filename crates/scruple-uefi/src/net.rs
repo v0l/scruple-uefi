@@ -23,8 +23,19 @@ fn net_mark(text: &str) {
     crate::guard::breadcrumb(&alloc::format!("net: {text}"));
 }
 
+pub struct NetOpenError {
+    pub status: uefi::Status,
+    pub report: Option<alloc::string::String>,
+}
+
+impl From<uefi::Error> for NetOpenError {
+    fn from(e: uefi::Error) -> Self {
+        NetOpenError { status: e.status(), report: None }
+    }
+}
+
 impl SnpDevice {
-    pub fn open() -> uefi::Result<Self> {
+    pub fn open() -> Result<Self, NetOpenError> {
         net_step("looking for network handles");
         let mut handles = boot::find_handles::<SimpleNetwork>().unwrap_or_default();
         say!("net: {} network handle(s) before connecting anything", handles.len());
@@ -39,8 +50,15 @@ impl SnpDevice {
             net_mark(&alloc::format!("found {} network handle(s) after connecting", handles.len()));
         }
         if handles.is_empty() {
-            list_pci_nics();
-            return Err(uefi::Error::from(uefi::Status::NOT_FOUND));
+            let cards: Vec<crate::netreport::Card> = network_pci_devices()
+                .into_iter()
+                .map(|d| crate::netreport::Card { id: d.id, location: d.path })
+                .collect();
+            let text = crate::netreport::no_interface(&cards);
+            for line in text.lines() {
+                say!("{line}");
+            }
+            return Err(NetOpenError { status: uefi::Status::NOT_FOUND, report: Some(text) });
         }
         say!("net: {} network handle(s)", handles.len());
         let mut last = uefi::Error::from(uefi::Status::NOT_FOUND);
@@ -53,7 +71,7 @@ impl SnpDevice {
                 }
             }
         }
-        Err(last)
+        Err(NetOpenError::from(last))
     }
 
     fn try_handle(i: usize, handle: uefi::Handle) -> uefi::Result<Self> {
@@ -222,35 +240,6 @@ fn connect_network_controllers() -> usize {
 fn connect_all() {
     let n = connect_network_controllers();
     say!("net: connected {n} PCI network controller(s)");
-}
-
-fn list_pci_nics() {
-    use uefi::proto::pci::root_bridge::PciRootBridgeIo;
-    use uefi::proto::pci::PciIoAddress;
-    let Ok(handles) = boot::find_handles::<PciRootBridgeIo>() else {
-        say!("net: no PCI root bridge access");
-        return;
-    };
-    let mut found = 0;
-    for h in handles {
-        let Ok(mut rb) = boot::open_protocol_exclusive::<PciRootBridgeIo>(h) else { continue };
-        let Ok(tree) = rb.enumerate() else { continue };
-        let addrs: Vec<PciIoAddress> = tree.iter().copied().collect();
-        for a in addrs {
-            let mut id = a;
-            id.reg = 0;
-            let mut cls = a;
-            cls.reg = 8;
-            let (Ok(idv), Ok(clv)) = (rb.pci().read_one::<u32>(id), rb.pci().read_one::<u32>(cls)) else { continue };
-            if (clv >> 24) as u8 == 0x02 {
-                found += 1;
-                say!("net: pci nic {:02x}:{:02x}.{} vendor {:04x} device {:04x}", a.bus, a.dev, a.fun, idv & 0xffff, idv >> 16);
-            }
-        }
-    }
-    if found == 0 {
-        say!("net: no PCI network controllers found");
-    }
 }
 
 pub struct SnpRx(Vec<u8>);

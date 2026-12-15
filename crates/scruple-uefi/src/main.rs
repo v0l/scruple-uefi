@@ -21,6 +21,7 @@ mod link;
 mod miner;
 mod miner_math;
 mod net;
+mod netreport;
 mod pool;
 mod redraw;
 mod retry;
@@ -290,10 +291,9 @@ fn main() -> Status {
     let mut dev = match stage(safe::STEP_NET, net::SnpDevice::open) {
         Ok(d) => d,
         Err(e) => {
-            dash_run::to_console();
-            say!("no usable network interface: {e:?}");
-            say!("the firmware exposes no UEFI network driver for this card; see the nic lines above");
-            say!("halting so this stays on screen, power off to leave");
+            let text = e.report.clone().unwrap_or_else(|| alloc::format!("No network interface could be started ({:?}).\n\nPower off to leave.", e.status));
+            say!("no usable network interface: {:?}", e.status);
+            dash_run::show_failure(&text);
             loop {
                 guard::feed();
                 boot::stall(Duration::from_secs(1));
