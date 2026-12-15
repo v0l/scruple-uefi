@@ -18,7 +18,7 @@ const MAX_BYTES: u64 = 256 * 1024;
 const BUFFER_LINES: usize = 400;
 
 struct State {
-    file: Option<RegularFile>,
+    volume: Option<Handle>,
     pending: Vec<String>,
 }
 
@@ -26,7 +26,7 @@ struct Slot(UnsafeCell<State>);
 
 unsafe impl Sync for Slot {}
 
-static SLOT: Slot = Slot(UnsafeCell::new(State { file: None, pending: Vec::new() }));
+static SLOT: Slot = Slot(UnsafeCell::new(State { volume: None, pending: Vec::new() }));
 static BUSY: AtomicBool = AtomicBool::new(false);
 static WRITTEN: AtomicU64 = AtomicU64::new(0);
 
@@ -45,30 +45,37 @@ pub fn volume_id(handle: Handle) -> Option<String> {
     id
 }
 
-fn open_log(handle: Handle) -> Option<RegularFile> {
-    let mut proto = boot::open_protocol_exclusive::<SimpleFileSystem>(handle).ok()?;
-    let mut root = proto.open_volume().ok()?;
-    let mut file = root
-        .open(NAME, FileMode::CreateReadWrite, FileAttribute::empty())
-        .ok()?
-        .into_regular_file()?;
-    file.set_position(RegularFile::END_OF_FILE).ok()?;
-    let size = file.get_position().ok()?;
-    if size > MAX_BYTES {
-        file.set_position(0).ok()?;
-        file.delete().ok()?;
-        return root
-            .open(NAME, FileMode::CreateReadWrite, FileAttribute::empty())
-            .ok()?
-            .into_regular_file();
+fn reset_if_large(handle: Handle) -> bool {
+    let Ok(mut proto) = boot::open_protocol_exclusive::<SimpleFileSystem>(handle) else { return false };
+    let Ok(mut root) = proto.open_volume() else { return false };
+    let Ok(opened) = root.open(NAME, FileMode::CreateReadWrite, FileAttribute::empty()) else { return false };
+    let Some(mut file) = opened.into_regular_file() else { return false };
+    if file.set_position(RegularFile::END_OF_FILE).is_err() {
+        return false;
     }
-    Some(file)
+    match file.get_position() {
+        Ok(size) if size > MAX_BYTES => {
+            let _ = file.set_position(0);
+            file.delete().is_ok()
+        }
+        Ok(_) => true,
+        Err(_) => false,
+    }
 }
 
-fn append(file: &mut RegularFile, text: &str) -> bool {
-    let mut buf = Vec::with_capacity(text.len() + 1);
-    buf.extend_from_slice(text.as_bytes());
-    buf.push(b'\n');
+fn append_lines(handle: Handle, lines: &[&str]) -> bool {
+    let Ok(mut proto) = boot::open_protocol_exclusive::<SimpleFileSystem>(handle) else { return false };
+    let Ok(mut root) = proto.open_volume() else { return false };
+    let Ok(opened) = root.open(NAME, FileMode::CreateReadWrite, FileAttribute::empty()) else { return false };
+    let Some(mut file) = opened.into_regular_file() else { return false };
+    if file.set_position(RegularFile::END_OF_FILE).is_err() {
+        return false;
+    }
+    let mut buf = Vec::new();
+    for l in lines {
+        buf.extend_from_slice(l.as_bytes());
+        buf.push(b'\n');
+    }
     if file.write(&buf).is_err() {
         return false;
     }
@@ -87,14 +94,16 @@ pub fn start(wanted: Option<&str>) -> Choice {
     let ids: Vec<Option<String>> = handles.iter().map(|h| volume_id(*h)).collect();
     let chosen = wanted.and_then(|w| logvol::pick(w, &ids));
     if let Some(i) = chosen {
-        if let Some(mut file) = open_log(handles[i]) {
+        let handle = handles[i];
+        if reset_if_large(handle) {
             let state = unsafe { &mut *SLOT.0.get() };
-            for line in state.pending.drain(..) {
-                append(&mut file, &line);
+            let mut lines: Vec<&str> = state.pending.iter().map(String::as_str).collect();
+            lines.push("---- boot ----");
+            if append_lines(handle, &lines) {
+                state.pending.clear();
+                state.volume = Some(handle);
+                return Choice { ids, chosen: Some(i) };
             }
-            state.file = Some(file);
-            line("---- boot ----");
-            return Choice { ids, chosen: Some(i) };
         }
     }
     Choice { ids, chosen: None }
@@ -105,10 +114,10 @@ pub fn line(text: &str) {
         return;
     }
     let state = unsafe { &mut *SLOT.0.get() };
-    match state.file.as_mut() {
-        Some(file) => {
-            if WRITTEN.load(Ordering::Relaxed) < MAX_BYTES && !append(file, text) {
-                state.file = None;
+    match state.volume {
+        Some(handle) => {
+            if WRITTEN.load(Ordering::Relaxed) < MAX_BYTES && !append_lines(handle, &[text]) {
+                state.volume = None;
             }
         }
         None => {
