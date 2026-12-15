@@ -3,14 +3,25 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub const MAX_HEAD_BYTES: usize = 4096;
+pub const MAX_BODY_BYTES: usize = 2048;
 pub const MAX_STEP: usize = 16;
 pub const DEFAULT_LOG_LINES: usize = 200;
 pub const MAX_LOG_LINES: usize = 2000;
+pub const SECRET_KEYS: [&str; 1] = ["debug_token"];
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Method {
+    Get,
+    Post,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Request {
+    pub method: Method,
     pub path: String,
     pub query: String,
+    pub bearer: Option<String>,
+    pub body: Vec<u8>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -27,21 +38,105 @@ pub enum Route {
     Log,
     AcpiList,
     Superio,
+    Config,
+    Reboot,
     AcpiTable(String),
     NotFound,
 }
 
-pub fn parse_request(buf: &[u8]) -> Parsed {
-    if buf.len() > MAX_HEAD_BYTES {
-        return Parsed::Refused(431);
+#[derive(Debug, PartialEq, Eq)]
+pub enum Access {
+    Open,
+    NeedsToken,
+    WrongMethod,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Auth {
+    Allowed,
+    Denied,
+    WritesOff,
+}
+
+pub fn access(method: &Method, route: &Route) -> Access {
+    match (method, route) {
+        (_, Route::NotFound) => Access::Open,
+        (Method::Get, Route::Reboot) => Access::WrongMethod,
+        (Method::Get, _) => Access::Open,
+        (Method::Post, Route::Config) | (Method::Post, Route::Reboot) => Access::NeedsToken,
+        (Method::Post, _) => Access::WrongMethod,
     }
-    let Some(end) = buf.windows(2).position(|w| w == b"\r\n") else {
+}
+
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = (a.len() != b.len()) as u8;
+    for i in 0..a.len().max(b.len()) {
+        diff |= a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0);
+    }
+    diff == 0
+}
+
+pub fn authorize(token: &str, presented: Option<&str>) -> Auth {
+    if token.is_empty() {
+        return Auth::WritesOff;
+    }
+    match presented {
+        Some(p) if same_bytes(token.as_bytes(), p.as_bytes()) => Auth::Allowed,
+        _ => Auth::Denied,
+    }
+}
+
+pub fn public_config(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let key = line.split_once('=').map(|(k, v)| (k.trim(), v.trim()));
+        match key {
+            Some((k, v)) if SECRET_KEYS.contains(&k) && !matches!(v, "off" | "none") => {
+                out.push_str(&format!("# {k} is set and hidden\n"));
+            }
+            _ => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().skip(1).find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        if k.trim().eq_ignore_ascii_case(name) { Some(v.trim()) } else { None }
+    })
+}
+
+pub fn parse_request(buf: &[u8]) -> Parsed {
+    let Some(head_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+        if buf.len() > MAX_HEAD_BYTES {
+            return Parsed::Refused(431);
+        }
+        let line_end = buf.windows(2).position(|w| w == b"\r\n");
+        if let Some(end) = line_end {
+            let Ok(line) = core::str::from_utf8(&buf[..end]) else {
+                return Parsed::Refused(400);
+            };
+            let mut parts = line.split(' ');
+            let (Some(_), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next()) else {
+                return Parsed::Refused(400);
+            };
+            if !version.starts_with("HTTP/") || !target.starts_with('/') {
+                return Parsed::Refused(400);
+            }
+        }
         return Parsed::Incomplete;
     };
-    let line = &buf[..end];
-    let Ok(line) = core::str::from_utf8(line) else {
+    if head_end > MAX_HEAD_BYTES {
+        return Parsed::Refused(431);
+    }
+    let Ok(head) = core::str::from_utf8(&buf[..head_end]) else {
         return Parsed::Refused(400);
     };
+    let line = head.lines().next().unwrap_or("");
     let mut parts = line.split(' ');
     let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next()) else {
         return Parsed::Refused(400);
@@ -49,18 +144,38 @@ pub fn parse_request(buf: &[u8]) -> Parsed {
     if !version.starts_with("HTTP/") || !target.starts_with('/') {
         return Parsed::Refused(400);
     }
-    let complete = buf.windows(4).any(|w| w == b"\r\n\r\n");
-    if !complete {
-        return Parsed::Incomplete;
-    }
-    if method != "GET" {
-        return Parsed::Refused(405);
+    let method = match method {
+        "GET" => Method::Get,
+        "POST" => Method::Post,
+        _ => return Parsed::Refused(405),
+    };
+    let bearer = header_value(head, "authorization").and_then(|v| {
+        let (scheme, rest) = v.split_once(' ')?;
+        if scheme.eq_ignore_ascii_case("bearer") { Some(String::from(rest.trim())) } else { None }
+    });
+    let mut body = Vec::new();
+    if method == Method::Post {
+        let len = match header_value(head, "content-length") {
+            Some(v) => match v.parse::<usize>() {
+                Ok(n) => n,
+                Err(_) => return Parsed::Refused(400),
+            },
+            None => 0,
+        };
+        if len > MAX_BODY_BYTES {
+            return Parsed::Refused(413);
+        }
+        let start = head_end + 4;
+        if buf.len() < start + len {
+            return Parsed::Incomplete;
+        }
+        body.extend_from_slice(&buf[start..start + len]);
     }
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p, q),
         None => (target, ""),
     };
-    Parsed::Ready(Request { path: String::from(path), query: String::from(query) })
+    Parsed::Ready(Request { method, path: String::from(path), query: String::from(query), bearer, body })
 }
 
 pub fn route(path: &str) -> Route {
@@ -68,6 +183,8 @@ pub fn route(path: &str) -> Route {
         "/" => Route::Index,
         "/screen.bmp" => Route::Screen,
         "/log" => Route::Log,
+        "/config" => Route::Config,
+        "/reboot" => Route::Reboot,
         "/acpi" => Route::AcpiList,
         "/superio" => Route::Superio,
         _ => match path.strip_prefix("/acpi/") {
@@ -143,8 +260,11 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        413 => "Payload Too Large",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
@@ -162,7 +282,7 @@ pub fn response_head(status: u16, content_type: &str, length: usize) -> Vec<u8> 
 
 pub fn index_text(w: usize, h: usize) -> String {
     format!(
-        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n/acpi        the firmware ACPI tables, each downloadable as raw AML\n/superio     the Super I/O chip found and its hardware monitor registers\n"
+        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n/acpi        the firmware ACPI tables, each downloadable as raw AML\n/superio     the Super I/O chip found and its hardware monitor registers\n/config      GET the running config (the token is hidden), POST a scruple.conf body to save it and restart the miner\n/reboot      POST to reset the machine\n\nPOST needs the header Authorization: Bearer <debug_token>, set debug_token in scruple.conf first.\n"
     )
 }
 

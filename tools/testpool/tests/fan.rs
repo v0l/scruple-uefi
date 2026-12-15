@@ -5,6 +5,9 @@ extern crate alloc;
 #[path = "../../../crates/scruple-uefi/src/fan.rs"]
 mod fan;
 
+#[path = "../../../crates/scruple-uefi/src/portio.rs"]
+mod portio;
+
 #[path = "../../../crates/scruple-uefi/src/sysinfo.rs"]
 mod sysinfo;
 

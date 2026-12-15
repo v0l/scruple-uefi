@@ -1,6 +1,6 @@
-use core::arch::asm;
-
 use alloc::string::String;
+
+use crate::portio::{inb, outb};
 
 const EC_DATA: u16 = 0x62;
 const EC_CMD: u16 = 0x66;
@@ -9,16 +9,6 @@ const OBF: u8 = 1 << 0;
 const IBF: u8 = 1 << 1;
 const SPINS: u32 = 100_000;
 pub const MAX_PLAUSIBLE_RPM: u32 = 20_000;
-
-unsafe fn inb(port: u16) -> u8 {
-    let v: u8;
-    asm!("in al, dx", in("dx") port, out("al") v, options(nomem, nostack, preserves_flags));
-    v
-}
-
-unsafe fn outb(port: u16, value: u8) {
-    asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
-}
 
 fn wait_flag(flag: u8, want_set: bool) -> bool {
     for _ in 0..SPINS {

@@ -1,19 +1,9 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::arch::asm;
 
+use crate::portio::{inb, outb};
 use crate::superio::{self, Chip, Family, Found};
-
-unsafe fn inb(port: u16) -> u8 {
-    let v: u8;
-    asm!("in al, dx", in("dx") port, out("al") v, options(nomem, nostack, preserves_flags));
-    v
-}
-
-unsafe fn outb(port: u16, value: u8) {
-    asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
-}
 
 fn read_reg(port: u16, reg: u8) -> u8 {
     unsafe {
@@ -153,4 +143,36 @@ pub fn dump() -> String {
 
 pub fn chip_of(found: &[(u16, Found)]) -> Option<&Chip> {
     found.first().map(|(_, f)| &f.chip)
+}
+
+pub struct HwFans {
+    base: u16,
+}
+
+impl HwFans {
+    pub fn open() -> Option<(HwFans, Chip, u16)> {
+        let found = probe();
+        for (_, f) in found {
+            if f.chip.family != Family::Ite || f.active != Some(true) {
+                continue;
+            }
+            let Some(base) = f.base else {
+                continue;
+            };
+            let fans = HwFans { base };
+            if fans.read().iter().any(|r| r.is_some()) {
+                return Some((fans, f.chip, base));
+            }
+        }
+        None
+    }
+
+    pub fn read(&self) -> [Option<u32>; 5] {
+        let mut out = [None; 5];
+        for (i, (lo, hi)) in superio::ITE_TACH.iter().enumerate() {
+            let count = ((hwm_read(self.base, *hi) as u16) << 8) | hwm_read(self.base, *lo) as u16;
+            out[i] = superio::ite_tach_rpm(count);
+        }
+        out
+    }
 }

@@ -113,6 +113,43 @@ pub fn report_line(port: u16, found: &Found) -> String {
     format!("port {port:#04x}: {who}, {where_}")
 }
 
+pub const ITE_TACH: [(u8, u8); 5] = [(0x0D, 0x18), (0x0E, 0x19), (0x0F, 0x1A), (0x80, 0x81), (0x82, 0x83)];
+pub const MAX_PLAUSIBLE_RPM: u32 = 20_000;
+
+pub fn ite_tach_rpm(count: u16) -> Option<u32> {
+    if count < 2 || count == 0xFFFF {
+        return None;
+    }
+    let rpm = 1_350_000 / (count as u32 * 2);
+    if rpm == 0 || rpm > MAX_PLAUSIBLE_RPM { None } else { Some(rpm) }
+}
+
+pub struct FanSummary {
+    pub fastest: Option<u32>,
+    pub connected: usize,
+    pub listing: String,
+}
+
+pub fn summarize(rpms: &[Option<u32>]) -> FanSummary {
+    let mut listing = String::new();
+    let mut connected = 0;
+    let mut fastest: Option<u32> = None;
+    for (i, r) in rpms.iter().enumerate() {
+        if let Some(v) = r {
+            if !listing.is_empty() {
+                listing.push_str(", ");
+            }
+            listing.push_str(&format!("fan{} {v} rpm", i + 1));
+            connected += 1;
+            fastest = Some(fastest.map_or(*v, |f| f.max(*v)));
+        }
+    }
+    if listing.is_empty() {
+        listing.push_str("no fan connected");
+    }
+    FanSummary { fastest, connected, listing }
+}
+
 pub fn none_line() -> String {
     format!("no Super I/O chip answered at ports {:#04x} or {:#04x}", PORTS[0], PORTS[1])
 }

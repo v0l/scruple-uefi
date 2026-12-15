@@ -5,6 +5,7 @@ extern crate alloc;
 
 #[macro_use]
 mod stats;
+mod portio;
 mod superio;
 mod superio_io;
 mod sysinfo;
@@ -422,6 +423,7 @@ fn mine(
         }
     }
     let fan_outcome;
+    let mut hw_fans: Option<superio_io::HwFans> = None;
     let fan = match cfg.fan_ec {
         _ if cfg.fake_fan.is_some() => {
             say!("fan: SIMULATED speed for testing");
@@ -444,7 +446,20 @@ fn mine(
                     (None, why)
                 }
             });
-            fan_outcome = outcome;
+            fan_outcome = if opened.is_none() && !safe::has(disabled, safe::SUPERIO) {
+                match guard::risky(safe::STEP_SUPERIO, superio_io::HwFans::open) {
+                    Some((hw, chip, base)) => {
+                        let summary = superio::summarize(&hw.read());
+                        say!("fan: {} hardware monitor at {base:#06x}, {}", chip.name, summary.listing);
+                        let connected = summary.connected as u8;
+                        hw_fans = Some(hw);
+                        sysinfo::FanOutcome::HardwareMonitor { connected }
+                    }
+                    None => outcome,
+                }
+            } else {
+                outcome
+            };
             opened
         }
         None => {
@@ -483,7 +498,7 @@ fn mine(
     ));
     let mut debug_server = if cfg.debug_port != 0 {
         say!("debug: http on port {}, /screen.bmp and /log", cfg.debug_port);
-        Some(debugnet::DebugServer::new(&mut sockets, cfg.debug_port))
+        Some(debugnet::DebugServer::new(&mut sockets, cfg.debug_port, debugnet::Settings { token: cfg.debug_token.clone(), current: cfg.clone() }))
     } else {
         None
     };
@@ -554,6 +569,23 @@ fn mine(
         if let Some(server) = debug_server.as_mut() {
             server.poll(&mut sockets, t.total_millis() as u64);
             iface.poll(t, &mut *dev, &mut sockets);
+            if server.flushed(&mut sockets) {
+                match server.take_pending() {
+                    Some(debugnet::Pending::Reboot) => {
+                        say!("debug: resetting the machine now");
+                        let _ = dash_run::pump(true);
+                        guard::mark_clean_exit();
+                        uefi::runtime::reset(uefi::runtime::ResetType::COLD, Status::SUCCESS, None);
+                    }
+                    Some(debugnet::Pending::Restart(next)) => {
+                        engine.pause();
+                        sockets.get_mut::<tcp::Socket>(tcp_handle).abort();
+                        iface.poll(now(), &mut *dev, &mut sockets);
+                        return Outcome::Restart(next);
+                    }
+                    None => {}
+                }
+            }
         }
         guard::feed();
         if let Some(next) = dash_run::restart_with(dash_run::pump(false)) {
@@ -999,6 +1031,8 @@ fn mine(
                 last_fan = t;
                 if let Some(f) = &fan {
                     fan_rpm = f.read_rpm();
+                } else if let Some(hw) = &hw_fans {
+                    fan_rpm = superio::summarize(&hw.read()).fastest;
                 } else if let Some(base) = cfg.fake_fan {
                     fan_rpm = Some(base + ((tsc() - fake_t0) / tsc_hz % 20) as u32 * 50);
                 }

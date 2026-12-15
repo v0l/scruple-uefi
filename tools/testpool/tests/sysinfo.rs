@@ -54,6 +54,7 @@ fn the_summary_line_skips_what_is_unknown() {
 fn the_fan_card_and_graph_show_only_when_a_reading_works_or_is_simulated() {
     assert!(fan_present(&FanOutcome::Reading { low: 0x84, high: 0x85 }));
     assert!(fan_present(&FanOutcome::Simulated));
+    assert!(fan_present(&FanOutcome::HardwareMonitor { connected: 2 }));
     for hidden in [
         FanOutcome::Off,
         FanOutcome::SkippedAfterCrash,
@@ -69,6 +70,8 @@ fn the_fan_card_and_graph_show_only_when_a_reading_works_or_is_simulated() {
 fn every_fan_outcome_has_a_short_reason_for_the_dashboard() {
     for o in [
         FanOutcome::Reading { low: 0x84, high: 0x85 },
+        FanOutcome::HardwareMonitor { connected: 1 },
+        FanOutcome::HardwareMonitor { connected: 5 },
         FanOutcome::Simulated,
         FanOutcome::Off,
         FanOutcome::SkippedAfterCrash,

@@ -56,6 +56,7 @@ pub struct Config {
     pub fan_ec: Option<(u8, u8)>,
     pub log_part: Option<String>,
     pub debug_port: u16,
+    pub debug_token: String,
     pub crash_at: Option<String>,
     pub watchdog_secs: u64,
     pub ntp: crate::sntp::NtpSetting,
@@ -86,6 +87,7 @@ impl Default for Config {
             fan_ec: Some((0x84, 0x85)),
             log_part: None,
             debug_port: 0,
+            debug_token: String::new(),
             crash_at: None,
             watchdog_secs: 120,
             ntp: crate::sntp::NtpSetting::Auto,
@@ -124,6 +126,7 @@ pub fn serialize(c: &Config) -> String {
         None => s.push_str("log_part=off\n"),
     }
     s.push_str(&alloc::format!("debug_port={}\n", c.debug_port));
+    s.push_str(&alloc::format!("debug_token={}\n", if c.debug_token.is_empty() { "off" } else { &c.debug_token }));
     match c.fan_ec {
         Some((low, high)) => s.push_str(&alloc::format!("fan_ec={low:#x}:{high:#x}\n")),
         None => s.push_str("fan_ec=off\n"),
@@ -134,6 +137,21 @@ pub fn serialize(c: &Config) -> String {
         NtpSetting::Host { host, port } => s.push_str(&alloc::format!("ntp={host}:{port}\n")),
     }
     s
+}
+
+pub const MIN_TOKEN_LEN: usize = 8;
+pub const MAX_TOKEN_LEN: usize = 64;
+
+pub fn valid_token(v: &str) -> bool {
+    (MIN_TOKEN_LEN..=MAX_TOKEN_LEN).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_graphic())
+}
+
+pub fn apply_body(base: &Config, body: &[u8]) -> Result<Config, String> {
+    let text = core::str::from_utf8(body).map_err(|_| String::from("the body is not text"))?;
+    if text.trim().is_empty() {
+        return Err(String::from("the body is empty"));
+    }
+    parse_over(base.clone(), text)
 }
 
 pub fn parse(text: &str) -> Result<Config, String> {
@@ -209,6 +227,15 @@ pub fn parse_over(base: Config, text: &str) -> Result<Config, String> {
                     c.log_part = Some(v.trim().to_string());
                 } else {
                     return Err(alloc::format!("line {}: log_part is a partition id like 81c60eff-02, or off", n + 1));
+                }
+            }
+            "debug_token" => {
+                c.debug_token = if matches!(v, "off" | "none") {
+                    String::new()
+                } else if valid_token(v) {
+                    v.to_string()
+                } else {
+                    return Err(alloc::format!("line {}: debug_token is {MIN_TOKEN_LEN} to {MAX_TOKEN_LEN} characters with no spaces, or off", n + 1));
                 }
             }
             "debug_port" => {

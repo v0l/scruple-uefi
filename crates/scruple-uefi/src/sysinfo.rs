@@ -161,12 +161,14 @@ pub fn summary_line(machine: &str, cpu: &str, memory: &str) -> String {
 }
 
 pub fn fan_present(outcome: &FanOutcome) -> bool {
-    matches!(outcome, FanOutcome::Reading { .. } | FanOutcome::Simulated)
+    matches!(outcome, FanOutcome::Reading { .. } | FanOutcome::HardwareMonitor { .. } | FanOutcome::Simulated)
 }
 
 pub fn fan_note(outcome: &FanOutcome) -> String {
     match outcome {
         FanOutcome::Reading { low, high } => format!("EC {low:#04x}:{high:#04x}"),
+        FanOutcome::HardwareMonitor { connected: 1 } => String::from("Super I/O, 1 fan"),
+        FanOutcome::HardwareMonitor { connected } => format!("Super I/O, {connected} fans"),
         FanOutcome::Simulated => String::from("simulated"),
         FanOutcome::Off => String::from("off in settings"),
         FanOutcome::SkippedAfterCrash => String::from("skipped, last boot died here"),
@@ -178,6 +180,7 @@ pub fn fan_note(outcome: &FanOutcome) -> String {
 
 pub enum FanOutcome {
     Reading { low: u8, high: u8 },
+    HardwareMonitor { connected: u8 },
     Simulated,
     Off,
     SkippedAfterCrash,

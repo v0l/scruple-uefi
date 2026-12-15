@@ -4,9 +4,20 @@ use alloc::vec::Vec;
 use smoltcp::iface::{SocketHandle, SocketSet};
 use smoltcp::socket::tcp;
 
-use crate::debugsrv::{self, Parsed, Route, Sender};
+use crate::conf::{self, Config};
+use crate::debugsrv::{self, Access, Auth, Method, Parsed, Request, Route, Sender};
 
 const IDLE_TIMEOUT_MS: u64 = 15_000;
+
+pub enum Pending {
+    Restart(Config),
+    Reboot,
+}
+
+pub struct Settings {
+    pub token: String,
+    pub current: Config,
+}
 
 enum State {
     Listening,
@@ -19,18 +30,66 @@ pub struct DebugServer {
     port: u16,
     state: State,
     since_ms: u64,
+    settings: Settings,
+    pending: Option<Pending>,
+    response_queued: bool,
 }
 
 impl DebugServer {
-    pub fn new(sockets: &mut SocketSet<'static>, port: u16) -> DebugServer {
+    pub fn new(sockets: &mut SocketSet<'static>, port: u16, settings: Settings) -> DebugServer {
         let socket = tcp::Socket::new(
-            tcp::SocketBuffer::new(alloc::vec![0u8; 2048]),
+            tcp::SocketBuffer::new(alloc::vec![0u8; 4096]),
             tcp::SocketBuffer::new(alloc::vec![0u8; 16 * 1024]),
         );
         let handle = sockets.add(socket);
-        let mut s = DebugServer { handle, port, state: State::Listening, since_ms: 0 };
+        let mut s = DebugServer { handle, port, state: State::Listening, since_ms: 0, settings, pending: None, response_queued: false };
         s.listen(sockets);
         s
+    }
+
+    pub fn take_pending(&mut self) -> Option<Pending> {
+        self.pending.take()
+    }
+
+    pub fn flushed(&self, sockets: &mut SocketSet<'static>) -> bool {
+        let sock = sockets.get_mut::<tcp::Socket>(self.handle);
+        self.response_queued && sock.send_queue() == 0
+    }
+
+    fn respond(&mut self, req: &Request) -> Sender {
+        let route = debugsrv::route(&req.path);
+        match debugsrv::access(&req.method, &route) {
+            Access::WrongMethod => return text_response(405, String::from("method not allowed\n")),
+            Access::Open => {}
+            Access::NeedsToken => match debugsrv::authorize(&self.settings.token, req.bearer.as_deref()) {
+                Auth::Allowed => {}
+                Auth::WritesOff => {
+                    return text_response(403, String::from("remote changes are off, set debug_token in scruple.conf\n"));
+                }
+                Auth::Denied => return text_response(401, String::from("unauthorised\n")),
+            },
+        }
+        match (&req.method, &route) {
+            (Method::Post, Route::Reboot) => {
+                crate::say!("debug: reboot requested over http");
+                self.pending = Some(Pending::Reboot);
+                text_response(200, String::from("rebooting\n"))
+            }
+            (Method::Post, Route::Config) => match conf::apply_body(&self.settings.current, &req.body) {
+                Ok(next) => match crate::store::save(&next) {
+                    Ok(()) => {
+                        crate::say!("debug: config written over http, restarting the miner");
+                        self.settings.current = next.clone();
+                        self.pending = Some(Pending::Restart(next));
+                        text_response(200, String::from("saved, restarting the miner\n"))
+                    }
+                    Err(e) => text_response(500, alloc::format!("could not save: {e}\n")),
+                },
+                Err(e) => text_response(400, alloc::format!("{e}\n")),
+            },
+            (_, Route::Config) => text_response(200, debugsrv::public_config(&conf::serialize(&self.settings.current))),
+            _ => answer(&req.path, &req.query),
+        }
     }
 
     fn listen(&mut self, sockets: &mut SocketSet<'static>) {
@@ -74,7 +133,9 @@ impl DebugServer {
                     }
                     Parsed::Ready(req) => {
                         self.since_ms = now_ms;
-                        self.state = State::Sending(answer(&req.path, &req.query));
+                        let sender = self.respond(&req);
+                        self.response_queued = false;
+                        self.state = State::Sending(sender);
                     }
                 }
             }
@@ -94,6 +155,7 @@ impl DebugServer {
                             self.since_ms = now_ms;
                         }
                         None => {
+                            self.response_queued = true;
                             sock.close();
                             self.state = State::Listening;
                             return;
@@ -144,6 +206,6 @@ fn answer(path: &str, query: &str) -> Sender {
             Some(bytes) => Sender::new(alloc::vec![debugsrv::response_head(200, "application/octet-stream", bytes.len()), bytes]),
             None => text_response(404, String::from("no such table\n")),
         },
-        Route::NotFound => text_response(404, String::from("not found\n")),
+        Route::Config | Route::Reboot | Route::NotFound => text_response(404, String::from("not found\n")),
     }
 }

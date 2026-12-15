@@ -9,10 +9,13 @@ use debugsrv::*;
 
 #[test]
 fn a_get_request_line_gives_the_path_and_query() {
-    assert_eq!(parse_request(b"GET /screen.bmp HTTP/1.1\r\nHost: x\r\n\r\n"), Parsed::Ready(Request { path: "/screen.bmp".into(), query: String::new() }));
+    assert_eq!(
+        parse_request(b"GET /screen.bmp HTTP/1.1\r\nHost: x\r\n\r\n"),
+        Parsed::Ready(Request { method: Method::Get, path: "/screen.bmp".into(), query: String::new(), bearer: None, body: vec![] })
+    );
     assert_eq!(
         parse_request(b"GET /log?n=50 HTTP/1.0\r\n\r\n"),
-        Parsed::Ready(Request { path: "/log".into(), query: "n=50".into() })
+        Parsed::Ready(Request { method: Method::Get, path: "/log".into(), query: "n=50".into(), bearer: None, body: vec![] })
     );
 }
 
@@ -24,8 +27,9 @@ fn a_request_that_has_not_finished_arriving_is_not_answered_yet() {
 }
 
 #[test]
-fn anything_but_get_is_refused_and_so_is_an_oversized_head() {
-    assert_eq!(parse_request(b"POST /log HTTP/1.1\r\n\r\n"), Parsed::Refused(405));
+fn only_get_and_post_are_accepted_and_an_oversized_head_is_refused() {
+    assert_eq!(parse_request(b"PUT /log HTTP/1.1\r\n\r\n"), Parsed::Refused(405));
+    assert_eq!(parse_request(b"DELETE /log HTTP/1.1\r\n\r\n"), Parsed::Refused(405));
     assert_eq!(parse_request(b"\x16\x03\x01garbage\r\n\r\n"), Parsed::Refused(400));
     let big = vec![b'a'; 5000];
     assert_eq!(parse_request(&big), Parsed::Refused(431));

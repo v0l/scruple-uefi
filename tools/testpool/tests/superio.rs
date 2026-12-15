@@ -65,6 +65,43 @@ fn a_register_base_must_be_a_real_io_port() {
 }
 
 #[test]
+fn the_ite_tach_counts_from_the_real_board_decode_to_the_rpm_seen_in_the_bios() {
+    assert_eq!(ite_tach_rpm(0x0102), Some(2616));
+    assert_eq!(ite_tach_rpm(0x03A8), Some(721));
+}
+
+#[test]
+fn an_empty_or_stopped_tach_is_not_a_speed() {
+    assert_eq!(ite_tach_rpm(0xFFFF), None);
+    assert_eq!(ite_tach_rpm(0x0000), None);
+    assert_eq!(ite_tach_rpm(0x0001), None);
+}
+
+#[test]
+fn the_tach_register_pairs_are_five_distinct_low_high_pairs() {
+    assert_eq!(ITE_TACH.len(), 5);
+    let mut seen = alloc::vec::Vec::new();
+    for (lo, hi) in ITE_TACH {
+        assert_ne!(lo, hi);
+        assert!(!seen.contains(&lo) && !seen.contains(&hi));
+        seen.push(lo);
+        seen.push(hi);
+    }
+    assert_eq!(ITE_TACH[0], (0x0D, 0x18));
+}
+
+#[test]
+fn the_fan_summary_shows_the_fastest_fan_and_lists_every_connected_one() {
+    let s = summarize(&[Some(2616), None, Some(721), None, None]);
+    assert_eq!(s.fastest, Some(2616));
+    assert_eq!(s.connected, 2);
+    assert_eq!(s.listing, "fan1 2616 rpm, fan3 721 rpm");
+    let none = summarize(&[None, None, None, None, None]);
+    assert_eq!((none.fastest, none.connected), (None, 0));
+    assert_eq!(none.listing, "no fan connected");
+}
+
+#[test]
 fn the_report_names_the_port_the_chip_and_the_base_or_says_nothing_was_found() {
     let chip = classify_ite(0x8688).unwrap();
     let line = report_line(0x2E, &Found { chip, base: Some(0x0A30), active: Some(true) });
