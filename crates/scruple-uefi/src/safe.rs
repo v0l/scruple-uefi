@@ -5,12 +5,16 @@ pub const STEP_DISPLAY: &str = "opening the display";
 pub const STEP_FRAME: &str = "drawing the first dashboard frame";
 pub const STEP_SENSOR: &str = "reading the thermal sensor";
 pub const STEP_FAN: &str = "reading the fan";
+pub const STEP_CORES: &str = "starting the other cores";
+pub const STEP_NET: &str = "opening the network card";
+pub const STEP_CLOCK: &str = "timing the processor";
 
 pub const BLT: &str = "blt";
 pub const SETUP: &str = "setup";
 pub const DASHBOARD: &str = "dashboard";
 pub const THERMAL: &str = "thermal";
 pub const FAN: &str = "fan";
+pub const CORES: &str = "cores";
 
 pub fn crashed_step(previous_state: Option<&str>) -> Option<&str> {
     previous_state.and_then(|s| s.strip_prefix("running:"))
@@ -46,6 +50,7 @@ pub fn merge(existing: &str, previous_state: Option<&str>) -> String {
         Some(STEP_DISPLAY) | Some(STEP_FRAME) => graphics_escalation(existing, DASHBOARD),
         Some(STEP_SENSOR) => add(existing, THERMAL),
         Some(STEP_FAN) => add(existing, FAN),
+        Some(STEP_CORES) => add(existing, CORES),
         _ => String::from(existing),
     }
 }

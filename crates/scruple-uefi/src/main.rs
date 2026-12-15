@@ -113,6 +113,13 @@ fn load_extra_roots() -> Vec<Vec<u8>> {
     }
 }
 
+fn stage<R>(step: &str, f: impl FnOnce() -> R) -> R {
+    let _ = stats::with(|s| s.status = alloc::format!("{step}..."));
+    say!("step: {step}");
+    let _ = dash_run::pump(true);
+    guard::risky(step, f)
+}
+
 fn calibrate_tsc_hz() -> u64 {
     let a = tsc();
     boot::stall(Duration::from_millis(50));
@@ -242,6 +249,9 @@ fn main() -> Status {
         }
     }
     guard::breadcrumb("config loaded");
+    if let Some(step) = safe::crashed_step(previous.as_deref()) {
+        say!("last boot died during: {step}");
+    }
     publish_config(&cfg, if needs_setup { "waiting for settings" } else { "starting" });
     if cfg.dashboard || needs_setup {
         guard::risky(safe::STEP_DISPLAY, || {
@@ -261,11 +271,11 @@ fn main() -> Status {
         wait_for_settings(&mut cfg);
     }
 
-    let tsc_hz = calibrate_tsc_hz();
+    let tsc_hz = stage(safe::STEP_CLOCK, calibrate_tsc_hz);
     say!("tsc {} MHz", tsc_hz / 1_000_000);
     let boot_tsc = tsc();
 
-    let mut dev = match net::SnpDevice::open() {
+    let mut dev = match stage(safe::STEP_NET, net::SnpDevice::open) {
         Ok(d) => d,
         Err(e) => {
             dash_run::to_console();
@@ -287,7 +297,13 @@ fn main() -> Status {
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], dev.media_present()
     );
 
-    let ap_total = start_aps(0);
+    let ap_total = if safe::has(&disabled, safe::CORES) {
+        say!("safe mode: mining on the boot processor only");
+        worker::set_total(1);
+        1
+    } else {
+        stage(safe::STEP_CORES, || start_aps(0))
+    };
     guard::breadcrumb("cores started");
     loop {
         match mine(&cfg, &guard::disabled_features(), &mut dev, mac, boot_tsc, tsc_hz, ap_total) {

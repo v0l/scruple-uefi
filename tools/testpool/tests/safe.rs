@@ -32,6 +32,11 @@ fn a_crash_in_the_sensor_or_the_fan_disables_only_that_feature() {
 }
 
 #[test]
+fn a_crash_starting_the_other_cores_leaves_the_boot_processor_mining() {
+    assert_eq!(after("", STEP_CORES), "cores");
+}
+
+#[test]
 fn features_accumulate_without_repeating() {
     let a = after("", STEP_FAN);
     let b = after(&a, STEP_SENSOR);
