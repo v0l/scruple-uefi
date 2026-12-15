@@ -41,6 +41,39 @@ fn defaults_apply_when_only_address_is_given() {
 }
 
 #[test]
+fn the_screen_mode_parses_and_survives_a_save_and_load() {
+    let c = conf::parse("address=xsl1abc\nmode=1920x1080\n").unwrap();
+    assert_eq!(c.screen_mode, Some((1920, 1080)));
+    let back = conf::parse(&conf::serialize(&c)).unwrap();
+    assert_eq!(back.screen_mode, Some((1920, 1080)));
+    assert_eq!(conf::parse("address=xsl1abc").unwrap().screen_mode, None);
+    assert!(!conf::serialize(&conf::parse("address=xsl1abc").unwrap()).contains("mode="));
+}
+
+#[test]
+fn a_bad_screen_mode_is_rejected_with_its_line_number() {
+    for bad in ["mode=1920", "mode=axb", "mode=0x600", "mode=800x0", "mode=800x600x2"] {
+        let e = conf::parse(&format!("address=xsl1abc\n{bad}\n")).unwrap_err();
+        assert!(e.contains("line 2") && e.contains("mode"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn the_removed_text_prompt_keys_are_no_longer_accepted() {
+    assert!(conf::parse("address=xsl1abc\nsetup_wait=4\n").is_err());
+    assert!(conf::parse("address=xsl1abc\nsetup_mode=800x600\n").is_err());
+}
+
+#[test]
+fn every_saved_field_survives_a_serialize_and_parse_round_trip() {
+    let c = conf::parse(
+        "pool=wss://scruple.eu\npath=/ws\naddress=xsl1abc\nworker=rig\nthreads=3\nfull_mem=true\njit=false\nthermal=false\ntemp_max=70\ntemp_crit=80\nwatchdog=0\nntp=off\ndashboard=false\nmode=1280x720\n",
+    )
+    .unwrap();
+    assert_eq!(conf::parse(&conf::serialize(&c)).unwrap(), c);
+}
+
+#[test]
 fn rejects_bad_lines() {
     assert!(conf::parse("pool=host:notaport").is_err());
     assert!(conf::parse("bogus=1").is_err());

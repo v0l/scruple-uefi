@@ -43,9 +43,17 @@ fn every_text_path_is_a_text_row_and_every_toggle_path_a_toggle() {
     for p in ["mining/full_mem", "mining/jit", "mining/thermal"] {
         assert!(matches!(s.model().row(p).unwrap().kind, RowKind::Toggle(_)), "{p}");
     }
-    for p in [SAVE, START, RESET] {
+    for p in [SAVE, RESET] {
         assert!(matches!(s.model().row(p).unwrap().kind, RowKind::Action), "{p}");
     }
+}
+
+#[test]
+fn the_apply_category_offers_save_and_reset_only() {
+    let s = Setup::new(&base());
+    assert!(matches!(s.model().row(SAVE).unwrap().kind, RowKind::Action));
+    assert!(matches!(s.model().row(RESET).unwrap().kind, RowKind::Action));
+    assert!(s.model().row("actions/start").is_none());
 }
 
 #[test]

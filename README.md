@@ -1,22 +1,36 @@
 # scruple-uefi
 
-A UEFI application that mines a `scruple-pool-v1` pool with no operating system. The firmware loads it straight from the EFI system partition, so there is no Linux kernel and no bootloader.
+Bare metal [scruple](https://github.com/scruple-money/scruple) pool miner. It is a single UEFI program: the firmware loads it straight from a USB stick, so there is no Linux kernel, no bootloader and no operating system. It mines RandomX over `scruple-pool-v1` and shows a live dashboard on the screen.
 
-## Layout
+![The miner screen](docs/mining.png)
 
-| Path | What it is |
-|---|---|
-| `crates/scruple-uefi/` | The app. `net.rs` is the network device over the firmware's packet interface, `link.rs` and `tls.rs` the plain and TLS transports, `ws.rs` and `pool.rs` the WebSocket and pool protocol, `miner.rs` and `worker.rs` the mining engine and multi-core workers, `conf.rs` the config file. |
-| `crates/randomx-uefi/` | The node's own RandomX C++ (JIT included), vendored and built for UEFI with a small shim. |
-| `tools/testpool/` | A host pool that validates every share with `scruple`'s own `RandomXEngine`, plus host-side tests of the shared modules. |
-| `scripts/` | `run_qemu.sh` (boot under OVMF), `test_matrix.sh` (all QEMU cases), `run_dashboard.sh` and `run_setup_screen.sh` (screen journeys with screenshots), `make_iso.sh` (hybrid ISO for Ventoy). |
-| `configs/` | An example `scruple.conf`. |
+The picture is a QEMU run against a test pool with one core. The temperature and fan lines are simulated.
 
-Network is `smoltcp` for DHCP, DNS and TCP over the firmware's raw packet interface. TLS is `rustls` with the pure Rust `rustls-rustcrypto` provider and the Mozilla root set. The clock for certificate checks comes from the firmware RTC, so the machine's time must be right.
+## Use it
 
-## Configure
+1. Put `scruple-uefi.efi` on a FAT32 USB stick as `EFI/BOOT/BOOTX64.EFI`, or build a Ventoy ISO with `scripts/make_iso.sh`.
+2. Boot the machine from it with Secure Boot off.
+3. With no config it opens the settings screen. Enter your payout address, pick Apply, and the miner starts.
 
-Put a `scruple.conf` next to the boot file on the boot volume. See `configs/example.conf`.
+From then on it boots straight into the dashboard. Press S at any time to open the settings. Apply saves them and restarts the machine, so the miner always runs with exactly what you saved. Esc closes the settings without saving.
+
+In the settings, Up and Down move, Right goes into a category, Left goes back, Enter edits a text row or flips a toggle. A text row opens an edit page where Enter keeps the value and a bad value stays on the page with the reason.
+
+## The dashboard
+
+- Pool, worker and payout address, with the status and clock.
+- Cards for hashrate (current and best), shares (accepted, rejected, blocks), temperature, fan and threads.
+- Charts of hashrate, temperature and fan speed over the last 30 minutes, one point every 10 seconds.
+- A share log with the age and difficulty of each share, and an event log.
+- Uptime, block height, share difficulty, average hashrate, reconnects and IP address.
+
+It redraws about four times a second and keeps drawing while the 2 GB dataset builds, with a percentage in the status.
+
+## Settings
+
+Settings are saved in UEFI NVRAM under this app's own variables, so they survive reboots and do not touch anything else in the firmware. They win over `scruple.conf`. Delete saved settings in the Apply category to go back to the file.
+
+You can also put a `scruple.conf` next to the boot file. See `configs/example.conf`.
 
 ```
 pool=wss://pool.example.org:443
@@ -26,41 +40,53 @@ worker=rig-1
 threads=0
 full_mem=true
 jit=true
-stop_after=0
 ```
 
-- `threads=0` means every enabled core. `full_mem=true` uses the 2 GB dataset, otherwise 256 MB light mode.
-- `jit=false` forces the RandomX interpreter. `stop_after=N` exits after N accepted shares and is for tests.
-- To trust a private pool CA, put its DER file next to `scruple.conf` as `pool-ca.der`. `sni=` overrides the name checked against the certificate when `pool=` is an IP address.
-- Without the file the defaults point at `10.0.2.2:9090`, and an empty `address` is a config error.
-- `thermal=true` throttles threads above `temp_max` (default 85) and stops mining above `temp_crit` (default 95). It needs a real AMD or Intel sensor and is skipped under a hypervisor.
-- `ntp=auto` (default) asks the DHCP server's NTP servers first, then `ntp.ubuntu.com`, then `time.google.com`. `ntp=host[:port]` forces one server and `ntp=off` keeps the firmware clock.
-- `watchdog=120` resets the machine if the app stops responding for that many seconds. A panic prints the message, waits 10 seconds and reboots.
-- `dashboard=true` (default) shows the miner screen. `fake_temp=start:peak:seconds` and `fake_fan=rpm` simulate readings for tests.
+| Key | Meaning |
+|---|---|
+| `pool` | `ws://host:port` or `wss://host:port`. A bare `host:port` is plain `ws`. |
+| `path` | WebSocket path, default `/`. |
+| `address` | Payout address. Required: without one the settings screen opens. |
+| `worker` | Worker name shown on the pool. |
+| `threads` | `0` uses every enabled core. |
+| `full_mem` | `true` uses the 2 GB dataset, `false` the 256 MB light mode. |
+| `jit` | `false` forces the RandomX interpreter. |
+| `thermal`, `temp_max`, `temp_crit` | Throttle threads above `temp_max` (default 85) and stop above `temp_crit` (default 95). Needs a real AMD or Intel sensor. |
+| `ntp` | `auto` asks the DHCP server's NTP servers, then `ntp.ubuntu.com`, then `time.google.com`. `host[:port]` forces one, `off` keeps the firmware clock. |
+| `watchdog` | Seconds without progress before the machine resets. `0` is off. Default 120. |
+| `dashboard` | `false` keeps the plain text log instead of the dashboard. |
+| `mode` | Screen mode as `WIDTHxHEIGHT`. Default is the largest one the firmware offers. |
+| `sni` | Name checked against the pool certificate when `pool` is an IP address. |
 
-## Setup screen
+To trust a private pool CA, put its DER file next to `scruple.conf` as `pool-ca.der`.
 
-At boot the app prints `press S for setup` for `setup_wait` seconds (default 4, `0` skips it). Press S to open the setup screen, drawn with [glass_bench](https://github.com/v0l/glass_bench) straight into the firmware framebuffer. It has four categories: Pool, Mining, System and Save and start.
+## What it does for you
 
-- Up and Down move, Right enters the rows of a category, Left goes back to the categories, Enter edits a text row or flips a toggle, Esc starts without saving.
-- A text row opens an edit page: type, then Enter or Done to keep it, Cancel to drop it. A bad value stays on the page with the reason.
-- Save and start writes the settings to UEFI NVRAM under this app's own variable, and they win over `scruple.conf`. Delete saved settings removes them again.
-- `setup_mode=WIDTHxHEIGHT` picks the screen mode, otherwise the largest one is used. With no graphics output the app skips the screen and mines with the current settings.
+- **Network:** DHCP, DNS and TCP from `smoltcp` over the firmware's own network driver, so any card the firmware can use works. There is no Wi-Fi.
+- **TLS:** `rustls` with the pure Rust `rustls-rustcrypto` provider and the Mozilla root set.
+- **Clock:** the firmware RTC, corrected over NTP, because certificate checks need the right time.
+- **Reconnect:** exponential backoff from 1 to 60 seconds, a lost DHCP lease forces a reconnect, and stale shares are dropped when the pool retargets.
+- **Cores:** every enabled core through the firmware's MP services.
+- **Watchdog and panics:** the watchdog resets a hung machine. A panic prints the message, stores the location in NVRAM and reboots.
+- **Safe mode:** the app leaves a breadcrumb before each risky step (opening the display, the setup screen, reading the temperature sensor). If a boot dies in one, the next boot says so and works around it: first the firmware's plain draw call instead of direct framebuffer writes, then without that screen or sensor.
+- **No graphics output:** the app mines with the plain text log. With no config and no screen it tells you to add `address=` to `scruple.conf`.
 
-An unattended machine boots straight through after the wait.
+Temperature comes from the CPU's own sensor (AMD SMN or Intel DTS) and is skipped under a hypervisor. Fan speed shows `n/a` unless a source exists. The firmware describes fans in its ACPI tables, and reading them is not built yet.
 
-## Miner screen
+## Layout
 
-Once running, the app shows a live dashboard on the same framebuffer, redrawn about four times a second. It has the pool and worker, stat cards for hashrate (current and best), shares (accepted, rejected, blocks), temperature, fan and threads, line charts of hashrate, temperature and fan speed over the last two minutes, the share log with age and difficulty, and the event log. The footer shows uptime, block height, share difficulty, average hashrate, reconnects and IP address.
+| Path | What it is |
+|---|---|
+| `crates/scruple-uefi/` | The app. `main.rs` is the miner loop, `app.rs` switches between the dashboard (`dash.rs`) and the settings (`glass_setup.rs`, `setup.rs`), `stats.rs` holds the numbers the dashboard shows. |
+| `crates/randomx-uefi/` | The node's own RandomX C++ (JIT included), vendored and built for UEFI with a small shim. |
+| `tools/testpool/` | A host pool that checks every share with `scruple`'s own `RandomXEngine`, plus host tests of the shared modules. |
+| `scripts/` | QEMU runs (`run_qemu.sh`), the full matrix (`test_matrix.sh`), screen journeys with screenshots (`run_dashboard.sh`, `run_setup_screen.sh`), and `make_iso.sh`. |
 
-- The dashboard draws through the whole start, including the 2 GB dataset build, with a progress percentage in the status.
-- Esc closes it and prints the last log lines on the text console. Mining carries on. `dashboard=false` skips it and keeps the plain console log.
-- Without a graphics output the app falls back to the console log by itself.
-- Fan speed is read from the embedded controller on ThinkPads only, found from the SMBIOS system record. Every other machine shows `n/a`. Temperature needs the sensor described above.
+The screens are drawn with [glass_bench](https://github.com/v0l/glass_bench), a software renderer that writes straight into the firmware framebuffer.
 
 ## Build
 
-Needs a nightly toolchain with `rust-src`, and `clang` and `llvm-ar` for RandomX. The build uses a custom UEFI target with SSE2 and AES enabled.
+Needs a nightly toolchain with `rust-src`, and `clang` and `llvm-ar` for RandomX. The build uses a custom UEFI target with SSE2 and AES on.
 
 ```bash
 cargo build --release
@@ -68,22 +94,18 @@ cargo build --release
 
 The output is `target/x86_64-uefi-sse/release/scruple-uefi.efi`.
 
-## Test in QEMU
+## Test
 
-Needs `qemu-system-x86_64`, OVMF and KVM. The script builds the test pool, boots the app under OVMF, and passes when the pool accepts the shares.
+Needs `qemu-system-x86_64`, OVMF and KVM.
 
 ```bash
-CPUS=8 MEM=8192 FULL_MEM=true ACCEPT=40 scripts/run_qemu.sh
-TLS=1 CPUS=2 scripts/run_qemu.sh
 scripts/test_matrix.sh
-```
-
-Host-side tests for the shared code:
-
-```bash
+scripts/run_dashboard.sh
 cd tools/testpool && cargo +stable test --release --target x86_64-unknown-linux-gnu --config 'unstable.build-std=[]' --config 'build.target="x86_64-unknown-linux-gnu"'
 ```
 
+`test_matrix.sh` boots the app under OVMF against the test pool and covers plain and TLS connections, reconnects, difficulty changes, NTP, the settings journey, the dashboard, forced panics and hangs, safe mode, thermal throttling and the 2 GB dataset on 8 cores.
+
 ## Boot on hardware
 
-Copy the `.efi` to `EFI/BOOT/BOOTX64.EFI` and your `scruple.conf` to the root of a FAT32 USB stick, then boot it with Secure Boot off. For Ventoy, build an ISO with `CONF=my.conf scripts/make_iso.sh` and copy it to the stick.
+Copy the `.efi` to `EFI/BOOT/BOOTX64.EFI` on a FAT32 stick, with an optional `scruple.conf` in its root, and boot with Secure Boot off. For Ventoy, run `CONF=my.conf scripts/make_iso.sh` and copy `scruple-miner.iso` to the stick.

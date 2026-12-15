@@ -17,10 +17,10 @@ worker=fileworker
 threads=1
 ntp=off
 thermal=false
-setup_wait=${SETUP_WAIT:-8}
 dashboard=${DASHBOARD:-false}
 EOF
-    if [ -n "${SETUP_MODE:-}" ]; then echo "setup_mode=$SETUP_MODE" >> "$ESP/scruple.conf"; fi
+    if [ -n "${SETUP_MODE:-}" ]; then echo "mode=$SETUP_MODE" >> "$ESP/scruple.conf"; fi
+    if [ -n "${NO_CONF:-}" ]; then rm -f "$ESP/scruple.conf"; fi
     cp /usr/share/OVMF/OVMF_VARS_4M.fd "$ESP/vars.fd"
     MON="$ESP/mon.sock"
 }

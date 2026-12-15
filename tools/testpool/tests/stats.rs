@@ -52,36 +52,61 @@ fn the_log_is_bounded_and_returns_the_newest_lines_in_order() {
 }
 
 #[test]
-fn sampling_tracks_current_best_and_average_hashrate() {
+fn the_graph_window_is_thirty_minutes() {
+    assert_eq!(WINDOW_SECS, 30 * 60);
+    assert_eq!(WINDOW_SECS, SAMPLE_SECS * SERIES_LEN as u64);
+}
+
+#[test]
+fn samples_between_two_graph_points_are_averaged_into_one_point() {
     let mut s = Stats::new();
     s.active = 4;
-    s.sample(100.0);
-    s.sample(300.0);
-    s.sample(200.0);
-    assert_eq!(s.current_hashrate(), 200.0);
-    assert_eq!(s.best_hashrate(), 300.0);
-    assert_eq!(s.average_hashrate(), 200.0);
-    assert_eq!(s.threads.ordered(), [4.0, 4.0, 4.0]);
+    s.sample(100.0, 0);
+    s.sample(300.0, 4);
+    s.sample(200.0, 8);
+    s.sample(600.0, 10);
+    assert_eq!(s.hashrate.ordered(), [100.0, 366.66666]);
+    assert_eq!(s.threads.ordered(), [4.0, 4.0]);
+}
+
+#[test]
+fn the_best_hashrate_sees_every_sample_not_only_the_pushed_ones() {
+    let mut s = Stats::new();
+    s.sample(100.0, 0);
+    s.sample(900.0, 3);
+    s.sample(200.0, 11);
+    assert_eq!(s.best_hashrate(), 900.0);
+}
+
+#[test]
+fn one_graph_point_is_added_per_ten_seconds_however_often_samples_arrive() {
+    let mut s = Stats::new();
+    for t in 0..600u64 {
+        s.sample(50.0, t);
+    }
+    assert_eq!(s.hashrate.ordered().len(), 60);
+    assert_eq!(s.current_hashrate(), 50.0);
+    assert_eq!(s.average_hashrate(), 50.0);
 }
 
 #[test]
 fn temperature_and_fan_series_only_grow_when_a_reading_exists() {
     let mut s = Stats::new();
-    s.sample(1.0);
+    s.sample(1.0, 0);
     assert!(s.temp.ordered().is_empty());
     assert!(s.fan.ordered().is_empty());
     s.temp_c = Some(61.5);
     s.fan_rpm = Some(3200);
-    s.sample(1.0);
+    s.sample(1.0, 10);
     assert_eq!(s.temp.ordered(), [61.5]);
     assert_eq!(s.fan.ordered(), [3200.0]);
 }
 
 #[test]
-fn the_series_never_grow_past_their_window() {
+fn the_series_never_grow_past_the_thirty_minute_window() {
     let mut s = Stats::new();
-    for i in 0..(SERIES_LEN * 3) {
-        s.sample(i as f32);
+    for i in 0..(SERIES_LEN as u64 * 3) {
+        s.sample(i as f32, i * SAMPLE_SECS);
     }
     assert_eq!(s.hashrate.ordered().len(), SERIES_LEN);
     assert_eq!(s.current_hashrate(), (SERIES_LEN * 3 - 1) as f32);
@@ -90,16 +115,12 @@ fn the_series_never_grow_past_their_window() {
 #[test]
 fn say_reaches_the_shared_log_and_the_outbox_when_the_console_is_off() {
     set_console(false);
-    say_line("first");
-    say_line("second");
+    emit("first");
+    emit("second");
     let out = drain_outbox();
     assert!(out.contains(&"first".into()) && out.contains(&"second".into()));
     let lines = with(|s| s.last_log(2).iter().map(|l| l.to_string()).collect::<Vec<_>>()).unwrap();
     assert_eq!(lines, ["first", "second"]);
     assert!(drain_outbox().is_empty());
     set_console(true);
-}
-
-fn say_line(line: &str) {
-    emit(line);
 }

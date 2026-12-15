@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-export DASHBOARD=true SETUP_WAIT=0
+export DASHBOARD=true
 source scripts/lib_qemu_ui.sh
 (cd tools/testpool && cargo +stable build --release --target x86_64-unknown-linux-gnu \
     --config 'unstable.build-std=[]' --config 'build.target="x86_64-unknown-linux-gnu"')
@@ -14,7 +14,7 @@ trap 'kill ${POOL_PID:-0} ${QEMU_PID:-0} 2>/dev/null || true; rm -rf "$ESP"' EXI
     echo "thermal=true"
     echo "temp_max=95"
     echo "temp_crit=99"
-    if [ -n "${SETUP_MODE:-}" ]; then echo "setup_mode=$SETUP_MODE"; fi
+    if [ -n "${SETUP_MODE:-}" ]; then echo "mode=$SETUP_MODE"; fi
 } >> "$ESP/scruple.conf"
 "$POOL" 0.0.0.0:9090 > "$ESP/pool.log" 2>&1 &
 POOL_PID=$!

@@ -6,7 +6,9 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use glass_bench_core::samples::SampleRing;
 
-pub const SERIES_LEN: usize = 120;
+pub const SAMPLE_SECS: u64 = 10;
+pub const SERIES_LEN: usize = 180;
+pub const WINDOW_SECS: u64 = SAMPLE_SECS * SERIES_LEN as u64;
 pub const LOG_LINES: usize = 200;
 pub const SHARES_KEPT: usize = 40;
 
@@ -48,6 +50,26 @@ pub struct Stats {
     pub jit: bool,
     pub sensor: String,
     best_hps: f32,
+    pending: Pending,
+    last_push_secs: Option<u64>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Pending {
+    hps: f32,
+    hps_n: u32,
+    temp: f32,
+    temp_n: u32,
+    fan: f32,
+    fan_n: u32,
+    threads: f32,
+    threads_n: u32,
+}
+
+impl Pending {
+    fn mean(sum: f32, n: u32) -> Option<f32> {
+        if n == 0 { None } else { Some(sum / n as f32) }
+    }
 }
 
 impl Default for Stats {
@@ -87,20 +109,47 @@ impl Stats {
             jit: false,
             sensor: String::new(),
             best_hps: 0.0,
+            pending: Pending::default(),
+            last_push_secs: None,
         }
     }
 
-    pub fn sample(&mut self, hps: f32) {
-        self.hashrate.push(hps);
+    pub fn sample(&mut self, hps: f32, now_secs: u64) {
         if hps > self.best_hps {
             self.best_hps = hps;
         }
-        self.threads.push(self.active as f32);
+        self.pending.hps += hps;
+        self.pending.hps_n += 1;
+        self.pending.threads += self.active as f32;
+        self.pending.threads_n += 1;
         if let Some(t) = self.temp_c {
-            self.temp.push(t);
+            self.pending.temp += t;
+            self.pending.temp_n += 1;
         }
         if let Some(r) = self.fan_rpm {
-            self.fan.push(r as f32);
+            self.pending.fan += r as f32;
+            self.pending.fan_n += 1;
+        }
+        let due = match self.last_push_secs {
+            None => true,
+            Some(last) => now_secs.saturating_sub(last) >= SAMPLE_SECS,
+        };
+        if !due {
+            return;
+        }
+        self.last_push_secs = Some(now_secs);
+        let p = core::mem::take(&mut self.pending);
+        if let Some(v) = Pending::mean(p.hps, p.hps_n) {
+            self.hashrate.push(v);
+        }
+        if let Some(v) = Pending::mean(p.threads, p.threads_n) {
+            self.threads.push(v);
+        }
+        if let Some(v) = Pending::mean(p.temp, p.temp_n) {
+            self.temp.push(v);
+        }
+        if let Some(v) = Pending::mean(p.fan, p.fan_n) {
+            self.fan.push(v);
         }
     }
 

@@ -11,7 +11,6 @@ pub const MAX_SAVED_BYTES: usize = 1024;
 
 pub const SAVE: &str = "actions/save";
 pub const RESET: &str = "actions/reset";
-pub const START: &str = "actions/start";
 
 const POOL: &str = "pool/pool";
 const PATH: &str = "pool/path";
@@ -109,15 +108,14 @@ fn build_model(c: &Config) -> SettingsModel {
         .summary("Time and watchdog"),
         Category::new(
             "actions",
-            "Save and start",
+            "Apply",
             alloc::vec![
-                Row::action("save", "Save and start mining").value("Save"),
-                Row::action("start", "Start without saving").value("Start"),
-                Row::action("reset", "Delete saved settings").value("Reset"),
+                Row::action("save", "Save and restart the miner").value("Save"),
+                Row::action("reset", "Delete saved settings and restart").value("Reset"),
             ],
         )
         .icon("actions")
-        .summary("Finish here"),
+        .summary("Save and restart"),
     ])
 }
 

@@ -6,11 +6,11 @@ extern crate alloc;
 #[macro_use]
 mod stats;
 mod clock;
+mod app;
 mod conf;
 mod dash;
 mod dash_run;
 mod dash_text;
-mod fan;
 mod glass_setup;
 mod guard;
 mod link;
@@ -22,8 +22,6 @@ mod retry;
 mod safe;
 mod sensors;
 mod setup;
-mod setup_ui;
-mod smbios;
 mod sntp;
 mod store;
 mod thermal;
@@ -91,34 +89,6 @@ fn load_config() -> (conf::Config, conf::Config) {
         None => file.clone(),
     };
     (cfg, file)
-}
-
-fn run_setup(mut cfg: conf::Config, file: conf::Config, disabled: &str) -> conf::Config {
-    if safe::has(disabled, safe::SETUP) {
-        say!("setup: skipped, an earlier boot died while it was open");
-        return cfg;
-    }
-    if file.setup_wait_secs > 0 && setup_ui::prompt_for_setup(file.setup_wait_secs) {
-        let start = if cfg.address.is_empty() { file.clone() } else { cfg.clone() };
-        guard::breadcrumb(safe::STEP_SETUP);
-        let outcome = setup_ui::run(&start, safe::has(disabled, safe::BLT));
-        guard::feed();
-        match outcome {
-            setup_ui::Done::Save(c) => {
-                say!("config: saved to NVRAM");
-                cfg = c;
-            }
-            setup_ui::Done::Start | setup_ui::Done::NoScreen => say!("config: starting without saving"),
-            setup_ui::Done::Reset => match store::reset() {
-                Ok(()) => {
-                    say!("config: saved settings deleted, using scruple.conf");
-                    cfg = file;
-                }
-                Err(e) => say!("config: reset failed: {e}"),
-            },
-        }
-    }
-    cfg
 }
 
 fn tsc() -> u64 {
@@ -232,13 +202,14 @@ fn mask() -> [u8; 4] {
 fn main() -> Status {
     uefi::helpers::init().unwrap();
     say!("scruple-uefi: UEFI app, no kernel, no bootloader");
-    let (loaded, file_cfg) = load_config();
+    let (loaded, _file_cfg) = load_config();
     if let Some(step) = &loaded.crash_at {
         guard::set_crash_at(step);
     }
     let previous = guard::start(loaded.watchdog_secs);
     let disabled = guard::remember_crash(previous.as_deref());
-    let mut cfg = run_setup(loaded, file_cfg, &disabled);
+    let mut cfg = loaded;
+    let needs_setup = cfg.address.is_empty();
     if !disabled.is_empty() {
         say!("safe mode: using [{disabled}] workarounds because an earlier boot died there");
         if safe::has(&disabled, safe::DASHBOARD) {
@@ -256,13 +227,26 @@ fn main() -> Status {
         s.address = cfg.address.clone();
         s.full_mem = cfg.full_mem;
         s.jit = cfg.jit;
-        s.status = String::from("starting");
+        s.status = String::from(if needs_setup { "waiting for settings" } else { "starting" });
     });
-    if cfg.dashboard {
+    if cfg.dashboard || needs_setup {
         guard::breadcrumb(safe::STEP_DISPLAY);
-        dash_run::install(&cfg, safe::has(&disabled, safe::BLT));
+        dash_run::install(&cfg, safe::has(&disabled, safe::BLT), needs_setup);
     }
     guard::breadcrumb("display done");
+    while needs_setup && dash_run::settings_open() {
+        guard::feed();
+        dash_run::apply(dash_run::pump(false));
+        boot::stall(Duration::from_millis(15));
+    }
+    if needs_setup && !dash_run::is_open() {
+        say!("config: no address set and no screen to ask for one");
+        say!("put address=... in scruple.conf on the boot volume and reboot");
+        loop {
+            guard::feed();
+            boot::stall(Duration::from_secs(1));
+        }
+    }
 
     let tsc_hz = calibrate_tsc_hz();
     say!("tsc {} MHz", tsc_hz / 1_000_000);
@@ -298,7 +282,7 @@ fn main() -> Status {
         s.active = workers;
         s.status = String::from("selftest");
     });
-    dash_run::pump(true);
+    dash_run::apply(dash_run::pump(true));
     say!("randomx: ran {} static constructors", randomx_uefi::run_static_constructors());
     let base_flags = randomx_uefi::recommended_flags() & !randomx_uefi::FLAG_JIT;
     guard::breadcrumb("randomx selftest");
@@ -333,25 +317,9 @@ fn main() -> Status {
     if cfg.fake_temp.is_some() {
         say!("thermal: SIMULATED temperature ramp for testing");
     }
-    let fan = if cfg.fake_fan.is_some() {
+    if cfg.fake_fan.is_some() {
         say!("fan: SIMULATED speed for testing");
-        None
-    } else if safe::has(&disabled, safe::FAN) {
-        say!("fan: skipped, an earlier boot died while reading it");
-        None
-    } else {
-        guard::breadcrumb(safe::STEP_FAN);
-        match fan::Fan::detect() {
-            Ok(f) => {
-                say!("fan: {} embedded controller reads {:?} rpm", f.machine, f.read_rpm());
-                Some(f)
-            }
-            Err(why) => {
-                say!("fan: no reading ({why})");
-                None
-            }
-        }
-    };
+    }
     let mut fan_rpm: Option<u32> = cfg.fake_fan;
     let mut last_fan = now();
     let mut last_heat = now();
@@ -441,7 +409,7 @@ fn main() -> Status {
         let t = now();
         iface.poll(t, &mut dev, &mut sockets);
         guard::feed();
-        dash_run::pump(false);
+        dash_run::apply(dash_run::pump(false));
         if crash_armed {
             if let Some(ct) = cfg.crash_test {
                 let (secs, hang) = match ct {
@@ -872,9 +840,7 @@ fn main() -> Status {
             engine.bsp_slice(&mut bsp, SLICE_HASHES);
             if (t - last_fan).total_millis() >= 1_000 {
                 last_fan = t;
-                if let Some(f) = &fan {
-                    fan_rpm = f.read_rpm();
-                } else if let Some(base) = cfg.fake_fan {
+                if let Some(base) = cfg.fake_fan {
                     fan_rpm = Some(base + ((tsc() - fake_t0) / tsc_hz % 20) as u32 * 50);
                 }
             }
@@ -916,7 +882,7 @@ fn main() -> Status {
                     s.temp_c = temp_mc.map(|m| m as f32 / 1000.0);
                     s.fan_rpm = fan_rpm;
                     s.sensor = sensor.as_ref().map(|x| String::from(x.name())).unwrap_or_default();
-                    s.sample(hps as f32);
+                    s.sample(hps as f32, (tsc() - boot_tsc) / tsc_hz);
                 });
                 say!(
                     "hashrate {hps} H/s on {} cores total {h} mode {} temp {} threads {}",

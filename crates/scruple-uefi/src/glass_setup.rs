@@ -13,7 +13,7 @@ use glass_bench_widgets::{
 };
 
 use crate::conf::Config;
-use crate::setup::{RESET, SAVE, START, Setup};
+use crate::setup::{RESET, SAVE, Setup};
 
 const CATEGORIES: u32 = 0;
 const PAGE: u32 = 1;
@@ -268,8 +268,6 @@ impl SetupScreen {
                 }
                 Err(e) => self.status = format!("cannot save: {e}"),
             }
-        } else if path == START {
-            self.outcome = Outcome::Start;
         } else if path == RESET {
             self.outcome = Outcome::Reset;
         }

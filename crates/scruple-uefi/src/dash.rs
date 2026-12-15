@@ -7,7 +7,7 @@ use glass_bench_core::input::Event;
 use glass_bench_core::nav::NavStack;
 use glass_bench_paint::Painter;
 use glass_bench_soft::Soft;
-use glass_bench_ui::{ChartData, ChartKind, Skin, backdrop_gradient, chart_layout, line_chart};
+use glass_bench_ui::{ChartData, ChartKind, Skin, backdrop_gradient, chart_layout, trend_chart};
 use glass_bench_uefi::run::Screen;
 use glass_bench_uefi::seam::LogSink;
 use glass_bench_widgets::{Align, Id, Look, Query, Responses, Role, Space, Tree, Ui};
@@ -167,7 +167,7 @@ impl MinerScreen {
 
         let chart_h = (self.height_dp * 0.26).max(100.0);
         t.row().gap(Space::Sm).align(Align::Stretch);
-        for (title, flex) in [("Hashrate (H/s)", 2.0), ("Temperature (C)", 1.0), ("Fan (rpm)", 1.0)] {
+        for (title, flex) in [("Hashrate (H/s), last 30 minutes", 2.0), ("Temperature (C)", 1.0), ("Fan (rpm)", 1.0)] {
             t.col().align(Align::Stretch).flex(flex);
             t.label(title).role(Role::Hint).wrap_lines(1);
             t.end();
@@ -198,7 +198,7 @@ impl MinerScreen {
         t.end();
 
         t.label(&format!(
-            "up {}   height {}   difficulty {}   avg {}   reconnects {}   ip {}   Esc to leave",
+            "up {}   height {}   difficulty {}   avg {}   reconnects {}   ip {}   S for settings",
             duration_text(s.uptime_secs),
             s.height,
             s.difficulty,
@@ -230,7 +230,7 @@ impl MinerScreen {
             if area.w > 8.0 && area.h > 8.0 && !values.is_empty() {
                 let data = ChartData::new(values, &none);
                 let layout = chart_layout(&th, ChartKind::Line, &data, area);
-                line_chart(&mut p, &skin, &layout, &data, None, 0.0);
+                trend_chart(&mut p, &skin, &layout, &data);
             }
         }
         p.pop_transform();
@@ -270,9 +270,7 @@ impl Screen for MinerScreen {
         self.quit
     }
 
-    fn request_finish(&mut self) {
-        self.quit = true;
-    }
+    fn request_finish(&mut self) {}
 
     fn notes(&mut self, _log: &mut dyn LogSink) {}
 

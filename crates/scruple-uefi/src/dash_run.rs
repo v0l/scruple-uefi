@@ -7,37 +7,49 @@ use glass_bench_uefi::plan::Wanted;
 use glass_bench_uefi::run::Step;
 use uefi::system;
 
+use crate::app::{Action, AppScreen};
 use crate::conf::Config;
-use crate::dash::MinerScreen;
+use crate::glass_setup::Persist;
 use crate::stats;
+use crate::store;
 
 const FRAME_EVERY_MS: f32 = 250.0;
+const SETTINGS_FRAME_EVERY_MS: f32 = 30.0;
+
+struct NvramPersist;
+
+impl Persist for NvramPersist {
+    fn save(&mut self, config: &Config) -> Result<(), String> {
+        store::save(config)
+    }
+}
+
+fn persist() -> Box<dyn Persist> {
+    Box::new(NvramPersist)
+}
 
 pub struct Dashboard {
     display: Display,
-    screen: MinerScreen,
+    screen: AppScreen,
     last_ms: f32,
     open: bool,
 }
 
 static INSTANCE: AtomicPtr<Dashboard> = AtomicPtr::new(core::ptr::null_mut());
 
-pub fn install(cfg: &Config, force_blt: bool) -> bool {
-    if !cfg.dashboard {
-        return false;
-    }
-    let wanted = match cfg.setup_mode {
+pub fn install(cfg: &Config, force_blt: bool, settings_first: bool) -> bool {
+    let wanted = match cfg.screen_mode {
         Some((w, h)) => Wanted::Size(w, h),
         None => Wanted::Largest,
     };
     let display = match start(Options { wanted, force_blt, quit_after: None }) {
         Ok(d) => d,
         Err(_) => {
-            say!("dashboard: no graphics output, showing the log on the console");
+            say!("display: no graphics output, showing the log on the console");
             return false;
         }
     };
-    let screen = MinerScreen::new(display.w, display.h);
+    let screen = AppScreen::new(cfg.clone(), display.w, display.h, settings_first, persist);
     stats::set_console(false);
     let boxed = Box::new(Dashboard { display, screen, last_ms: f32::MIN, open: true });
     INSTANCE.store(Box::into_raw(boxed), Ordering::Release);
@@ -48,9 +60,31 @@ pub fn install(cfg: &Config, force_blt: bool) -> bool {
     true
 }
 
+pub fn is_open() -> bool {
+    let p = INSTANCE.load(Ordering::Acquire);
+    !p.is_null() && unsafe { (*p).open }
+}
+
 fn dataset_progress(pct: u64) {
     let _ = stats::with(|s| s.status = alloc::format!("building the 2 GB dataset {pct}%"));
-    pump(true);
+    apply(pump(true));
+}
+
+pub fn apply(action: Action) {
+    match action {
+        Action::None => return,
+        Action::Save(_) => say!("config: saved to NVRAM, restarting the miner"),
+        Action::Reset => match store::reset() {
+            Ok(()) => say!("config: saved settings deleted, restarting the miner"),
+            Err(e) => {
+                say!("config: reset failed: {e}");
+                return;
+            }
+        },
+    }
+    flush_log();
+    crate::guard::mark_clean_exit();
+    uefi::runtime::reset(uefi::runtime::ResetType::COLD, uefi::Status::SUCCESS, None);
 }
 
 pub fn flush_log() {
@@ -65,29 +99,42 @@ pub fn flush_log() {
     }
 }
 
-pub fn pump(force: bool) {
+pub fn pump(force: bool) -> Action {
     let p = INSTANCE.load(Ordering::Acquire);
     if p.is_null() {
-        return;
+        return Action::None;
     }
     let d = unsafe { &mut *p };
     if !d.open {
-        return;
+        return Action::None;
     }
     for line in stats::drain_outbox() {
         use glass_bench_uefi::seam::LogSink;
         d.display.log.line(&line);
     }
     let now = d.display.now_ms();
-    if !force && now - d.last_ms < FRAME_EVERY_MS {
-        return;
+    let every = match d.screen.mode() {
+        crate::app::Mode::Settings => SETTINGS_FRAME_EVERY_MS,
+        crate::app::Mode::Dashboard => FRAME_EVERY_MS,
+    };
+    if !force && now - d.last_ms < every {
+        return Action::None;
     }
     d.last_ms = now;
     let _ = stats::with(|s| d.screen.refresh(s));
     if d.display.step(&mut d.screen) == Step::Finished {
-        d.close();
-        uefi::println!("dashboard closed, still mining, power off to stop");
+        let action = d.screen.action().clone();
+        if action == Action::None {
+            d.close();
+        }
+        return action;
     }
+    Action::None
+}
+
+pub fn settings_open() -> bool {
+    let p = INSTANCE.load(Ordering::Acquire);
+    !p.is_null() && unsafe { (*p).screen.mode() == crate::app::Mode::Settings }
 }
 
 pub fn to_console() {

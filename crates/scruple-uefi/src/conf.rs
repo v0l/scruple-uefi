@@ -37,8 +37,7 @@ pub struct Config {
     pub watchdog_secs: u64,
     pub ntp: crate::sntp::NtpSetting,
     pub crash_test: Option<CrashTest>,
-    pub setup_wait_secs: u64,
-    pub setup_mode: Option<(usize, usize)>,
+    pub screen_mode: Option<(usize, usize)>,
     pub dashboard: bool,
     pub stop_after: u64,
 }
@@ -65,8 +64,7 @@ impl Default for Config {
             watchdog_secs: 120,
             ntp: crate::sntp::NtpSetting::Auto,
             crash_test: None,
-            setup_wait_secs: 4,
-            setup_mode: None,
+            screen_mode: None,
             dashboard: true,
             stop_after: 0,
         }
@@ -91,7 +89,9 @@ pub fn serialize(c: &Config) -> String {
     s.push_str(&alloc::format!("temp_max={}\n", c.temp_max));
     s.push_str(&alloc::format!("temp_crit={}\n", c.temp_crit));
     s.push_str(&alloc::format!("watchdog={}\n", c.watchdog_secs));
-    s.push_str(&alloc::format!("setup_wait={}\n", c.setup_wait_secs));
+    if let Some((w, h)) = c.screen_mode {
+        s.push_str(&alloc::format!("mode={w}x{h}\n"));
+    }
     s.push_str(&alloc::format!("dashboard={}\n", c.dashboard));
     match &c.ntp {
         NtpSetting::Auto => s.push_str("ntp=auto\n"),
@@ -173,14 +173,13 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 }
             }
             "temp_crit" => c.temp_crit = v.parse().map_err(|_| alloc::format!("line {}: bad temp_crit", n + 1))?,
-            "setup_mode" => {
-                let (w, h) = v.split_once('x').ok_or_else(|| alloc::format!("line {}: setup_mode is WIDTHxHEIGHT", n + 1))?;
+            "mode" => {
+                let (w, h) = v.split_once('x').ok_or_else(|| alloc::format!("line {}: mode is WIDTHxHEIGHT", n + 1))?;
                 match (w.trim().parse::<usize>(), h.trim().parse::<usize>()) {
-                    (Ok(w), Ok(h)) if w > 0 && h > 0 => c.setup_mode = Some((w, h)),
-                    _ => return Err(alloc::format!("line {}: setup_mode is WIDTHxHEIGHT", n + 1)),
+                    (Ok(w), Ok(h)) if w > 0 && h > 0 => c.screen_mode = Some((w, h)),
+                    _ => return Err(alloc::format!("line {}: mode is WIDTHxHEIGHT", n + 1)),
                 }
             }
-            "setup_wait" => c.setup_wait_secs = v.parse().map_err(|_| alloc::format!("line {}: bad setup_wait seconds", n + 1))?,
             "dashboard" => c.dashboard = !matches!(v, "0" | "false" | "no" | "off"),
             "stop_after" => c.stop_after = v.parse().map_err(|_| alloc::format!("line {}: bad stop_after", n + 1))?,
             other => return Err(alloc::format!("line {}: unknown key {other}", n + 1)),
