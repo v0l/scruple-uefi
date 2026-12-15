@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/scruple-os", "crates/randomx-uefi"]
-default-members = ["crates/scruple-os"]
+members = ["crates/scruple-uefi", "crates/randomx-uefi"]
+default-members = ["crates/scruple-uefi"]
 exclude = ["tools/testpool"]
 
 [workspace.package]

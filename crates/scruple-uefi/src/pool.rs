@@ -15,7 +15,7 @@ pub fn hello(address: &str, worker: &str, hps: u64) -> String {
         "protocol": PROTOCOL,
         "address": address,
         "worker": worker,
-        "agent": "scruple-os/0.2",
+        "agent": "scruple-uefi/0.2",
         "reported_hps": hps,
     })
     .to_string()

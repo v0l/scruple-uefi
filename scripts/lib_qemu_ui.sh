@@ -1,5 +1,5 @@
-cargo build --release -p scruple-os
-EFI=target/x86_64-uefi-sse/release/scruple-os.efi
+cargo build --release -p scruple-uefi
+EFI=target/x86_64-uefi-sse/release/scruple-uefi.efi
 W=${W:-1280}
 H=${H:-800}
 SHOTS=${SHOTS:-/tmp/scruple-glass}

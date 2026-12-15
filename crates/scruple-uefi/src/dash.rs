@@ -186,7 +186,7 @@ impl MinerScreen {
         let s = &self.snapshot;
         t.col().gap(Space::Sm).pad(Space::Md).align(Align::Stretch);
         t.row().gap(Space::Md).align(Align::Center);
-        t.label("scruple-os").role(Role::Title).flex(1.0);
+        t.label("scruple-uefi").role(Role::Title).flex(1.0);
         t.label(&s.status).role(Role::Hint);
         t.label(&clock_text(s.unix_time)).role(Role::Hint);
         t.end();

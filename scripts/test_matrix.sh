@@ -6,10 +6,10 @@ run() {
     local name=$1; shift
     local script=scripts/run_qemu.sh
     if [ "${1:-}" = "--script" ]; then script=$2; shift 2; fi
-    if env "$@" "$script" > "/tmp/scruple-os-matrix-$name.log" 2>&1; then
-        echo "PASS $name: $(grep -o 'SELFTEST OK.*' "/tmp/scruple-os-matrix-$name.log" | tail -1)"
+    if env "$@" "$script" > "/tmp/scruple-uefi-matrix-$name.log" 2>&1; then
+        echo "PASS $name: $(grep -o 'SELFTEST OK.*' "/tmp/scruple-uefi-matrix-$name.log" | tail -1)"
     else
-        echo "FAIL $name (see /tmp/scruple-os-matrix-$name.log)"
+        echo "FAIL $name (see /tmp/scruple-uefi-matrix-$name.log)"
         FAILED=1
     fi
 }

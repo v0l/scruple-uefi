@@ -1,4 +1,4 @@
-# scruple-os
+# scruple-uefi
 
 A UEFI application that mines a `scruple-pool-v1` pool with no operating system. The firmware loads it straight from the EFI system partition, so there is no Linux kernel and no bootloader.
 
@@ -6,7 +6,7 @@ A UEFI application that mines a `scruple-pool-v1` pool with no operating system.
 
 | Path | What it is |
 |---|---|
-| `crates/scruple-os/` | The app. `net.rs` is the network device over the firmware's packet interface, `link.rs` and `tls.rs` the plain and TLS transports, `ws.rs` and `pool.rs` the WebSocket and pool protocol, `miner.rs` and `worker.rs` the mining engine and multi-core workers, `conf.rs` the config file. |
+| `crates/scruple-uefi/` | The app. `net.rs` is the network device over the firmware's packet interface, `link.rs` and `tls.rs` the plain and TLS transports, `ws.rs` and `pool.rs` the WebSocket and pool protocol, `miner.rs` and `worker.rs` the mining engine and multi-core workers, `conf.rs` the config file. |
 | `crates/randomx-uefi/` | The node's own RandomX C++ (JIT included), vendored and built for UEFI with a small shim. |
 | `tools/testpool/` | A host pool that validates every share with `scruple`'s own `RandomXEngine`, plus host-side tests of the shared modules. |
 | `scripts/` | `run_qemu.sh` (boot under OVMF), `test_matrix.sh` (all QEMU cases), `make_iso.sh` (hybrid ISO for Ventoy). |
@@ -56,7 +56,7 @@ Needs a nightly toolchain with `rust-src`, and `clang` and `llvm-ar` for RandomX
 cargo build --release
 ```
 
-The output is `target/x86_64-uefi-sse/release/scruple-os.efi`.
+The output is `target/x86_64-uefi-sse/release/scruple-uefi.efi`.
 
 ## Test in QEMU
 

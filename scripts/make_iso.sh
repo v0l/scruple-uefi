@@ -6,8 +6,8 @@ CONF=${CONF:-scruple.conf}
 OUT=${OUT:-scruple-miner.iso}
 test -f "$CONF" || { echo "missing $CONF"; exit 1; }
 
-cargo build --release -p scruple-os
-EFI=target/x86_64-uefi-sse/release/scruple-os.efi
+cargo build --release -p scruple-uefi
+EFI=target/x86_64-uefi-sse/release/scruple-uefi.efi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT

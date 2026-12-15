@@ -2,13 +2,13 @@
 
 extern crate alloc;
 
-#[path = "../../../crates/scruple-os/src/conf.rs"]
+#[path = "../../../crates/scruple-uefi/src/conf.rs"]
 mod conf;
 
-#[path = "../../../crates/scruple-os/src/sntp.rs"]
+#[path = "../../../crates/scruple-uefi/src/sntp.rs"]
 mod sntp;
 
-#[path = "../../../crates/scruple-os/src/setup.rs"]
+#[path = "../../../crates/scruple-uefi/src/setup.rs"]
 mod setup;
 
 use glass_bench_core::settings::{RowKind, Value};

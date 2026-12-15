@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-#[path = "../../../crates/scruple-os/src/thermal.rs"]
+#[path = "../../../crates/scruple-uefi/src/thermal.rs"]
 mod thermal;
 
 use thermal::*;

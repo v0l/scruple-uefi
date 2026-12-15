@@ -2,7 +2,7 @@
 
 extern crate alloc;
 
-#[path = "../../../crates/scruple-os/src/stats.rs"]
+#[path = "../../../crates/scruple-uefi/src/stats.rs"]
 mod stats;
 
 use stats::*;

@@ -309,7 +309,7 @@ impl SetupScreen {
         self.screen.apply(r);
         self.handle_changes();
         t.col().gap(Space::Sm).pad(Space::Sm).align(Align::Stretch);
-        t.label("scruple-os setup").role(Role::Title);
+        t.label("scruple-uefi setup").role(Role::Title);
         if !self.status.is_empty() {
             t.label(&self.status).role(Role::Hint);
         }

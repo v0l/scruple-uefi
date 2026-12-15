@@ -50,7 +50,7 @@ impl Default for Config {
             sni: None,
             ws_path: "/".to_string(),
             address: String::new(),
-            worker: "scruple-os".to_string(),
+            worker: "scruple-uefi".to_string(),
             threads: 0,
             full_mem: false,
             jit: true,

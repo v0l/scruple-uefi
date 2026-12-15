@@ -2,7 +2,7 @@
 
 extern crate alloc;
 
-#[path = "../../../crates/scruple-os/src/sntp.rs"]
+#[path = "../../../crates/scruple-uefi/src/sntp.rs"]
 mod sntp;
 
 use sntp::*;

@@ -215,7 +215,7 @@ fn mask() -> [u8; 4] {
 #[entry]
 fn main() -> Status {
     uefi::helpers::init().unwrap();
-    say!("scruple-os: UEFI app, no kernel, no bootloader");
+    say!("scruple-uefi: UEFI app, no kernel, no bootloader");
     let cfg = load_config();
     guard::start(cfg.watchdog_secs);
     say!("pool {}:{} path {} worker {}", cfg.pool_host, cfg.pool_port, cfg.ws_path, cfg.worker);

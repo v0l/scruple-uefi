@@ -10,8 +10,8 @@ MEM=${MEM:-2048}
 FULL_MEM=${FULL_MEM:-false}
 THREADS=${THREADS:-0}
 
-cargo build --release -p scruple-os
-EFI=target/x86_64-uefi-sse/release/scruple-os.efi
+cargo build --release -p scruple-uefi
+EFI=target/x86_64-uefi-sse/release/scruple-uefi.efi
 
 (cd tools/testpool && cargo +stable build --release --target x86_64-unknown-linux-gnu \
     --config 'unstable.build-std=[]' --config 'build.target="x86_64-unknown-linux-gnu"')

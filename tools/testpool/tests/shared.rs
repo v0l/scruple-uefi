@@ -2,16 +2,16 @@
 
 extern crate alloc;
 
-#[path = "../../../crates/scruple-os/src/conf.rs"]
+#[path = "../../../crates/scruple-uefi/src/conf.rs"]
 mod conf;
 
-#[path = "../../../crates/scruple-os/src/sntp.rs"]
+#[path = "../../../crates/scruple-uefi/src/sntp.rs"]
 mod sntp;
 
-#[path = "../../../crates/scruple-os/src/ws.rs"]
+#[path = "../../../crates/scruple-uefi/src/ws.rs"]
 mod ws;
 
-#[path = "../../../crates/scruple-os/src/miner_math.rs"]
+#[path = "../../../crates/scruple-uefi/src/miner_math.rs"]
 mod miner_math;
 
 #[test]
@@ -35,7 +35,7 @@ fn empty_file_is_rejected_for_missing_address() {
 #[test]
 fn defaults_apply_when_only_address_is_given() {
     let c = conf::parse("address=xsl1abc").unwrap();
-    assert_eq!(c.worker, "scruple-os");
+    assert_eq!(c.worker, "scruple-uefi");
     assert_eq!(c.pool_port, 9090);
     assert!(c.address == "xsl1abc");
 }
