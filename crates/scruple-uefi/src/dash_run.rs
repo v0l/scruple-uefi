@@ -22,6 +22,15 @@ impl Persist for NvramPersist {
     fn save(&mut self, config: &Config) -> Result<(), String> {
         store::save(config)
     }
+
+    fn import(&mut self) -> Result<(String, Config), String> {
+        let candidates = crate::volumes::conf_candidates();
+        let scan = crate::import::pick(&candidates);
+        match scan.found {
+            Some(f) => Ok((f.label, f.config)),
+            None => Err(crate::import::failure_text(&scan.problems)),
+        }
+    }
 }
 
 fn persist() -> Box<dyn Persist> {
@@ -37,7 +46,7 @@ pub struct Dashboard {
 
 static INSTANCE: AtomicPtr<Dashboard> = AtomicPtr::new(core::ptr::null_mut());
 
-pub fn install(cfg: &Config, force_blt: bool, settings_first: bool) -> bool {
+pub fn install(cfg: &Config, force_blt: bool, settings_first: bool, notice: &str) -> bool {
     let wanted = match cfg.screen_mode {
         Some((w, h)) => Wanted::Size(w, h),
         None => Wanted::Largest,
@@ -49,7 +58,7 @@ pub fn install(cfg: &Config, force_blt: bool, settings_first: bool) -> bool {
             return false;
         }
     };
-    let screen = AppScreen::new(cfg.clone(), display.w, display.h, settings_first, persist);
+    let screen = AppScreen::new(cfg.clone(), display.w, display.h, settings_first, persist, notice);
     stats::set_console(false);
     let boxed = Box::new(Dashboard { display, screen, last_ms: f32::MIN, open: true });
     INSTANCE.store(Box::into_raw(boxed), Ordering::Release);
@@ -80,7 +89,7 @@ pub fn restart_with(action: Action) -> Option<Config> {
         Action::Reset => match store::reset() {
             Ok(()) => {
                 say!("config: saved settings deleted, restarting the miner");
-                crate::load_config().0
+                crate::load_config().1
             }
             Err(e) => {
                 say!("config: reset failed: {e}");

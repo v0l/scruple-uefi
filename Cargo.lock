@@ -437,7 +437,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_core"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#1ef39d41587f12e8e3a14d4175d09ae8e369c15b"
+source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#b569abcf5643368b8bd3cc3e0340e729f08ed9be"
 dependencies = [
  "libm",
  "unicode-segmentation",
@@ -446,12 +446,12 @@ dependencies = [
 [[package]]
 name = "glass_bench_fonts"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#1ef39d41587f12e8e3a14d4175d09ae8e369c15b"
+source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#b569abcf5643368b8bd3cc3e0340e729f08ed9be"
 
 [[package]]
 name = "glass_bench_paint"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#1ef39d41587f12e8e3a14d4175d09ae8e369c15b"
+source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#b569abcf5643368b8bd3cc3e0340e729f08ed9be"
 dependencies = [
  "bytemuck",
  "glass_bench_core",
@@ -460,7 +460,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_soft"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#1ef39d41587f12e8e3a14d4175d09ae8e369c15b"
+source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#b569abcf5643368b8bd3cc3e0340e729f08ed9be"
 dependencies = [
  "ab_glyph",
  "glass_bench_core",
@@ -471,7 +471,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_uefi"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#1ef39d41587f12e8e3a14d4175d09ae8e369c15b"
+source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#b569abcf5643368b8bd3cc3e0340e729f08ed9be"
 dependencies = [
  "glass_bench_core",
  "glass_bench_fonts",
@@ -484,7 +484,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_ui"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#1ef39d41587f12e8e3a14d4175d09ae8e369c15b"
+source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#b569abcf5643368b8bd3cc3e0340e729f08ed9be"
 dependencies = [
  "glass_bench_core",
  "glass_bench_paint",
@@ -494,7 +494,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_widgets"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#1ef39d41587f12e8e3a14d4175d09ae8e369c15b"
+source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#b569abcf5643368b8bd3cc3e0340e729f08ed9be"
 dependencies = [
  "glass_bench_core",
  "glass_bench_paint",

@@ -14,6 +14,7 @@ mod dash_text;
 mod fan;
 mod glass_setup;
 mod guard;
+mod import;
 mod link;
 mod miner;
 mod miner_math;
@@ -28,6 +29,7 @@ mod store;
 mod thermal;
 mod tls;
 mod worker;
+mod volumes;
 mod ws;
 
 use alloc::string::String;
@@ -48,36 +50,24 @@ use pool::ServerMsg;
 
 const SLICE_HASHES: u64 = 1;
 
-fn load_file_config() -> conf::Config {
-    let fs = match boot::get_image_file_system(boot::image_handle()) {
-        Ok(fs) => fs,
-        Err(e) => {
-            say!("config: no boot filesystem ({e:?}), using defaults");
-            return conf::Config::default();
+fn load_file_config() -> (conf::Config, String) {
+    let candidates = volumes::conf_candidates();
+    let scan = import::pick(&candidates);
+    match scan.found {
+        Some(f) => {
+            say!("config: loaded scruple.conf from {}", f.label);
+            (f.config, String::new())
         }
-    };
-    let mut fs = FileSystem::new(fs);
-    let text = match fs.read_to_string(uefi::fs::Path::new(cstr16!("\\scruple.conf"))) {
-        Ok(t) => t,
-        Err(_) => {
-            say!("config: no scruple.conf on boot volume, using defaults");
-            return conf::Config::default();
-        }
-    };
-    match conf::parse(&text) {
-        Ok(c) => {
-            say!("config: loaded scruple.conf");
-            c
-        }
-        Err(e) => {
-            say!("config: {e}; using defaults");
-            conf::Config::default()
+        None => {
+            let why = if candidates.is_empty() { String::new() } else { import::failure_text(&scan.problems) };
+            say!("config: no usable scruple.conf, using defaults");
+            (conf::Config::default(), why)
         }
     }
 }
 
-fn load_config() -> (conf::Config, conf::Config) {
-    let file = load_file_config();
+fn load_config() -> (conf::Config, conf::Config, String) {
+    let (file, notice) = load_file_config();
     let cfg = match store::load() {
         Some(Ok(saved)) => {
             say!("config: using settings saved in NVRAM (scruple.conf is the fallback)");
@@ -89,7 +79,7 @@ fn load_config() -> (conf::Config, conf::Config) {
         }
         None => file.clone(),
     };
-    (cfg, file)
+    (cfg, file, notice)
 }
 
 fn tsc() -> u64 {
@@ -234,7 +224,7 @@ fn wait_for_settings(cfg: &mut conf::Config) {
 fn main() -> Status {
     uefi::helpers::init().unwrap();
     say!("scruple-uefi: UEFI app, no kernel, no bootloader");
-    let (loaded, _file_cfg) = load_config();
+    let (loaded, _file_cfg, notice) = load_config();
     if let Some(step) = &loaded.crash_at {
         guard::set_crash_at(step);
     }
@@ -254,8 +244,9 @@ fn main() -> Status {
     guard::breadcrumb("config loaded");
     publish_config(&cfg, if needs_setup { "waiting for settings" } else { "starting" });
     if cfg.dashboard || needs_setup {
-        guard::breadcrumb(safe::STEP_DISPLAY);
-        dash_run::install(&cfg, safe::has(&disabled, safe::BLT), needs_setup);
+        guard::risky(safe::STEP_DISPLAY, || {
+            dash_run::install(&cfg, safe::has(&disabled, safe::BLT), needs_setup, &notice);
+        });
     }
     guard::breadcrumb("display done");
     if needs_setup {
@@ -299,7 +290,7 @@ fn main() -> Status {
     let ap_total = start_aps(0);
     guard::breadcrumb("cores started");
     loop {
-        match mine(&cfg, &disabled, &mut dev, mac, boot_tsc, tsc_hz, ap_total) {
+        match mine(&cfg, &guard::disabled_features(), &mut dev, mac, boot_tsc, tsc_hz, ap_total) {
             Outcome::Done(status) => return status,
             Outcome::Restart(next) => {
                 let _ = stats::with(|s| s.reset_session());
@@ -346,8 +337,7 @@ fn mine(
     say!("step: starting network");
     guard::breadcrumb("engine created");
     let sensor = if cfg.thermal && !safe::has(disabled, safe::THERMAL) {
-        guard::breadcrumb(safe::STEP_SENSOR);
-        match sensors::Sensor::detect() {
+        guard::risky(safe::STEP_SENSOR, || match sensors::Sensor::detect() {
             Ok(s) => {
                 say!("thermal: {} reads {:?} mC, limit {} C, stop at {} C", s.name(), s.read_millicelsius(), cfg.temp_max, cfg.temp_crit);
                 Some(s)
@@ -356,7 +346,10 @@ fn mine(
                 say!("thermal: no sensor ({why}), mining without a temperature limit");
                 None
             }
-        }
+        })
+    } else if safe::has(disabled, safe::THERMAL) {
+        say!("thermal: skipped, an earlier boot died while reading the sensor. Delete saved settings to try again");
+        None
     } else {
         say!("thermal: disabled in config");
         None
@@ -372,12 +365,11 @@ fn mine(
             None
         }
         Some(_) if safe::has(disabled, safe::FAN) => {
-            say!("fan: skipped, an earlier boot died while reading it");
+            say!("fan: skipped, an earlier boot died while reading it. Delete saved settings to try again");
             None
         }
         Some((low, high)) => {
-            guard::breadcrumb(safe::STEP_FAN);
-            match fan::Fan::open(low, high) {
+            guard::risky(safe::STEP_FAN, || match fan::Fan::open(low, high) {
                 Ok(f) => {
                     say!("fan: embedded controller registers {low:#x}:{high:#x} read {:?} rpm", f.read_rpm());
                     Some(f)
@@ -386,7 +378,7 @@ fn mine(
                     say!("fan: no reading ({why})");
                     None
                 }
-            }
+            })
         }
         None => {
             say!("fan: reading is off in the settings");

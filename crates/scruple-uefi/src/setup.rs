@@ -9,6 +9,7 @@ use crate::sntp::NtpSetting;
 pub const MAX_FIELD_LEN: usize = 128;
 pub const MAX_SAVED_BYTES: usize = 1024;
 
+pub const IMPORT: &str = "pool/import";
 pub const SAVE: &str = "actions/save";
 pub const RESET: &str = "actions/reset";
 
@@ -57,7 +58,12 @@ fn build_model(c: &Config) -> SettingsModel {
         Category::sections(
             "pool",
             "Pool",
-            alloc::vec![Section::new(
+            alloc::vec![
+                Section::new(
+                    "Import",
+                    alloc::vec![Row::action("import", "Read scruple.conf from a USB stick or drive").value("Import")],
+                ),
+                Section::new(
                 "Connection",
                 alloc::vec![
                     text_row("pool", "Pool", pool_text(c)),
@@ -65,7 +71,8 @@ fn build_model(c: &Config) -> SettingsModel {
                     text_row("address", "Payout address", c.address.clone()),
                     text_row("worker", "Worker name", c.worker.clone()),
                 ],
-            )],
+            ),
+            ],
         )
         .icon("pool")
         .summary("Where shares go"),
@@ -155,6 +162,11 @@ impl Setup {
 
     pub fn model(&self) -> &SettingsModel {
         &self.model
+    }
+
+    pub fn replace(&mut self, config: &Config) {
+        self.base = config.clone();
+        self.model = build_model(config);
     }
 
     pub fn into_model(self) -> SettingsModel {

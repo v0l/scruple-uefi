@@ -39,12 +39,13 @@ pub struct AppScreen {
     config: Config,
     size: (usize, usize),
     persist: fn() -> Box<dyn Persist>,
+    notice: String,
     action: Action,
     cursor: Option<(f32, f32)>,
 }
 
 impl AppScreen {
-    pub fn new(config: Config, w: usize, h: usize, start_in_settings: bool, persist: fn() -> Box<dyn Persist>) -> AppScreen {
+    pub fn new(config: Config, w: usize, h: usize, start_in_settings: bool, persist: fn() -> Box<dyn Persist>, notice: &str) -> AppScreen {
         let mut app = AppScreen {
             dash: MinerScreen::new(w, h),
             settings: None,
@@ -52,6 +53,7 @@ impl AppScreen {
             config,
             size: (w, h),
             persist,
+            notice: String::from(notice),
             action: Action::None,
             cursor: None,
         };
@@ -77,7 +79,9 @@ impl AppScreen {
         if self.mode == Mode::Settings {
             return;
         }
-        let s = SetupScreen::new(&self.config, self.size.0, self.size.1).with_persist((self.persist)());
+        let s = SetupScreen::new(&self.config, self.size.0, self.size.1)
+            .with_persist((self.persist)())
+            .with_notice(&self.notice);
         self.settings = Some(s);
         self.mode = Mode::Settings;
     }

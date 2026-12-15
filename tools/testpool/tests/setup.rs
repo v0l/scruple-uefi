@@ -49,6 +49,24 @@ fn every_text_path_is_a_text_row_and_every_toggle_path_a_toggle() {
 }
 
 #[test]
+fn the_pool_page_has_an_import_action_before_the_text_rows() {
+    let s = Setup::new(&base());
+    assert!(matches!(s.model().row(IMPORT).unwrap().kind, RowKind::Action));
+}
+
+#[test]
+fn replacing_the_config_refreshes_every_shown_value() {
+    let mut s = Setup::new(&base());
+    let other = conf::parse("pool=wss://other.example:8443\npath=/x\naddress=xsl1imported\nworker=imported\nthreads=5\nfull_mem=true\n").unwrap();
+    s.replace(&other);
+    assert_eq!(s.text_of("pool/address"), "xsl1imported");
+    assert_eq!(s.text_of("pool/worker"), "imported");
+    assert_eq!(s.text_of("pool/pool"), "wss://other.example:8443");
+    assert_eq!(s.text_of("mining/threads"), "5");
+    assert_eq!(s.config().unwrap(), other);
+}
+
+#[test]
 fn the_apply_category_offers_save_and_reset_only() {
     let s = Setup::new(&base());
     assert!(matches!(s.model().row(SAVE).unwrap().kind, RowKind::Action));

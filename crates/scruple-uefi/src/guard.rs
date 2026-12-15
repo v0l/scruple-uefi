@@ -66,6 +66,21 @@ pub fn feed() {
     let _ = boot::set_watchdog_timer(secs as usize, WATCHDOG_CODE, None);
 }
 
+pub fn step_done() {
+    write_state("running");
+}
+
+pub fn risky<R>(step: &str, f: impl FnOnce() -> R) -> R {
+    breadcrumb(step);
+    let out = f();
+    step_done();
+    out
+}
+
+pub fn clear_disabled() {
+    let _ = runtime::delete_variable(cstr16!("ScrupleDisabled"), &VENDOR);
+}
+
 pub fn disabled_features() -> String {
     match runtime::get_variable_boxed(cstr16!("ScrupleDisabled"), &VENDOR) {
         Ok((data, _)) => String::from_utf8_lossy(&data).into_owned(),

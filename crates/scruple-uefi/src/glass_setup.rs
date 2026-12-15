@@ -13,7 +13,7 @@ use glass_bench_widgets::{
 };
 
 use crate::conf::Config;
-use crate::setup::{RESET, SAVE, Setup};
+use crate::setup::{IMPORT, RESET, SAVE, Setup};
 
 const CATEGORIES: u32 = 0;
 const PAGE: u32 = 1;
@@ -48,6 +48,7 @@ pub enum Outcome {
 
 pub trait Persist {
     fn save(&mut self, config: &Config) -> Result<(), String>;
+    fn import(&mut self) -> Result<(String, Config), String>;
 }
 
 pub struct SetupScreen {
@@ -112,6 +113,11 @@ impl SetupScreen {
 
     pub fn status(&self) -> &str {
         &self.status
+    }
+
+    pub fn with_notice(mut self, notice: &str) -> SetupScreen {
+        self.status = String::from(notice);
+        self
     }
 
     pub fn error(&self) -> &str {
@@ -253,8 +259,25 @@ impl SetupScreen {
         }
     }
 
+    fn run_import(&mut self) {
+        let result = match self.persist.as_mut() {
+            Some(p) => p.import(),
+            None => Err(String::from("importing is not available here")),
+        };
+        match result {
+            Ok((from, config)) => {
+                self.setup.replace(&config);
+                self.screen.model = self.setup.model().clone();
+                self.status = format!("imported scruple.conf from {from}. Apply to save and start");
+            }
+            Err(why) => self.status = why,
+        }
+    }
+
     fn run_action(&mut self, path: &str) {
-        if path == SAVE {
+        if path == IMPORT {
+            self.run_import();
+        } else if path == SAVE {
             match self.setup.config() {
                 Ok(c) => {
                     let saved = match self.persist.as_mut() {
@@ -276,10 +299,10 @@ impl SetupScreen {
     fn build(&mut self, screen: u32, t: &mut Tree, r: &Responses, q: &Query) {
         if screen == EDIT {
             let editing = self.editing.clone().unwrap_or_default();
-            if r.clicked(ok_id()) || r.get(field_id()).activated {
+            if r.acted(ok_id()) || r.activated(field_id()) {
                 self.pending = Some(Pending::Commit);
             }
-            if r.clicked(cancel_id()) {
+            if r.acted(cancel_id()) {
                 self.pending = Some(Pending::Cancel);
             }
             let label = self

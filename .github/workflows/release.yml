@@ -46,7 +46,9 @@ jobs:
           workspaces: tools/testpool
       - name: Host tests
         working-directory: tools/testpool
-        run: cargo test --release --locked
+        run: >-
+          cargo +stable test --release --locked --target x86_64-unknown-linux-gnu
+          --config 'unstable.build-std=[]' --config 'build.target="x86_64-unknown-linux-gnu"'
 
   build:
     needs: check
