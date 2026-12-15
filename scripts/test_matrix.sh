@@ -27,8 +27,11 @@ run ntp-spoofed CPUS=2 ACCEPT=2 NTP_MODE=wrong-originate EXPECT_NTP=ignoring.rep
 run ntp-dhcp-option --script scripts/run_dhcp_option.sh TIMEOUT=200
 run ntp-dhcp-dead-falls-back --script scripts/run_dhcp_option.sh NTP_SERVER_MODE=silent EXPECT_NTP="trying the next server" TIMEOUT=200
 run setup-screen --script scripts/run_setup_screen.sh TIMEOUT=300
+run dashboard --script scripts/run_dashboard.sh TIMEOUT=300
 run crash-panic CPUS=2 ACCEPT=6 CRASH_TEST=panic:6 WATCHDOG=15 EXPECT_RECOVERY=previous.run.ended.in.a.panic TIMEOUT=300
-run crash-hang CPUS=2 ACCEPT=6 CRASH_TEST=hang:6 WATCHDOG=15 EXPECT_RECOVERY=did.not.finish.cleanly TIMEOUT=300
+run crash-hang CPUS=2 ACCEPT=6 CRASH_TEST=hang:6 WATCHDOG=15 EXPECT_RECOVERY=previous.run.died.during TIMEOUT=300
+run safe-mode-display CPUS=2 ACCEPT=3 DASHBOARD=true CRASH_AT="opening the display" WATCHDOG=15 EXPECT_RECOVERY="safe mode: using .blt,dashboard. workarounds" TIMEOUT=400
+run safe-mode-sensor CPUS=2 ACCEPT=3 THERMAL_ON=true CRASH_AT="reading the thermal sensor" WATCHDOG=15 EXPECT_RECOVERY="safe mode: using .thermal. workarounds" TIMEOUT=300
 run thermal CPUS=4 ACCEPT=600 FAKE_TEMP=60:100:6 TEMP_MAX=80 TEMP_CRIT=90 TIMEOUT=400
 run full-8core CPUS=8 MEM=8192 FULL_MEM=true ACCEPT=20 TIMEOUT=500
 exit $FAILED

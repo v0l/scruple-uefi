@@ -323,6 +323,7 @@ impl SetupScreen {
 
 impl Screen for SetupScreen {
     fn frame(&mut self, events: &[Event], dt: f32, soft: &mut Soft) -> Painter {
+        crate::guard::feed();
         self.hop_columns(events);
         let screen = *self.nav.current();
         let mut ui = core::mem::replace(

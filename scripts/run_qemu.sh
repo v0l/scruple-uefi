@@ -29,7 +29,10 @@ threads=$THREADS
 full_mem=$FULL_MEM
 jit=${JIT:-true}
 stop_after=$ACCEPT
+dashboard=${DASHBOARD:-false}
+thermal=${THERMAL_ON:-true}
 EOF
+if [ -n "${FAKE_FAN:-}" ]; then echo "fake_fan=$FAKE_FAN" >> "$ESP/scruple.conf"; fi
 if [ -n "${NTP_CONF:-}" ]; then
     echo "ntp=$NTP_CONF" >> "$ESP/scruple.conf"
 elif [ -n "${NTP_MODE:-}" ]; then
@@ -37,8 +40,9 @@ elif [ -n "${NTP_MODE:-}" ]; then
 else
     echo "ntp=off" >> "$ESP/scruple.conf"
 fi
-if [ -n "${CRASH_TEST:-}" ]; then
-    echo "crash_test=$CRASH_TEST" >> "$ESP/scruple.conf"
+if [ -n "${CRASH_TEST:-}" ] || [ -n "${CRASH_AT:-}" ]; then
+    [ -n "${CRASH_TEST:-}" ] && echo "crash_test=$CRASH_TEST" >> "$ESP/scruple.conf"
+    [ -n "${CRASH_AT:-}" ] && echo "crash_at=$CRASH_AT" >> "$ESP/scruple.conf"
     echo "watchdog=${WATCHDOG:-20}" >> "$ESP/scruple.conf"
     NO_REBOOT=""
 else

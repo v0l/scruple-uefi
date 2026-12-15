@@ -184,6 +184,20 @@ pub fn with<R>(f: impl FnOnce(&mut Stats) -> R) -> Option<R> {
     locked(|s, _| f(s))
 }
 
+static BUSY_HOOK: core::sync::atomic::AtomicPtr<()> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+pub fn set_busy_hook(f: fn(u64)) {
+    BUSY_HOOK.store(f as *mut (), Ordering::Release);
+}
+
+pub fn note_dataset_progress(pct: u64) {
+    let p = BUSY_HOOK.load(Ordering::Acquire);
+    if !p.is_null() {
+        let f: fn(u64) = unsafe { core::mem::transmute(p) };
+        f(pct);
+    }
+}
+
 pub fn console_enabled() -> bool {
     SHARED.console.load(Ordering::Relaxed)
 }

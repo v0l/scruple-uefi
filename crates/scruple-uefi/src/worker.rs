@@ -283,6 +283,7 @@ fn dataset_chunks(index: usize) {
 }
 
 pub fn init_dataset(cache: &Cache, dataset: &Dataset, mut progress: impl FnMut(u64)) {
+    let mut last_report = 0;
     pause_and_wait();
     G.cache.store(cache as *const Cache as *mut Cache, Ordering::SeqCst);
     G.dataset.store(dataset as *const Dataset as *mut Dataset, Ordering::SeqCst);
@@ -297,6 +298,11 @@ pub fn init_dataset(cache: &Cache, dataset: &Dataset, mut progress: impl FnMut(u
         let done = G.items_done.load(Ordering::SeqCst);
         if done >= total {
             break;
+        }
+        let pct = done * 100 / total;
+        if pct != last_report {
+            last_report = pct;
+            crate::stats::note_dataset_progress(pct);
         }
         if done >= last + total / 20 {
             last = done;

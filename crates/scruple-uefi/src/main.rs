@@ -8,6 +8,9 @@ mod stats;
 mod clock;
 mod conf;
 mod dash;
+mod dash_run;
+mod dash_text;
+mod fan;
 mod glass_setup;
 mod guard;
 mod link;
@@ -16,9 +19,11 @@ mod miner_math;
 mod net;
 mod pool;
 mod retry;
+mod safe;
 mod sensors;
 mod setup;
 mod setup_ui;
+mod smbios;
 mod sntp;
 mod store;
 mod thermal;
@@ -72,9 +77,9 @@ fn load_file_config() -> conf::Config {
     }
 }
 
-fn load_config() -> conf::Config {
+fn load_config() -> (conf::Config, conf::Config) {
     let file = load_file_config();
-    let mut cfg = match store::load() {
+    let cfg = match store::load() {
         Some(Ok(saved)) => {
             say!("config: using settings saved in NVRAM (scruple.conf is the fallback)");
             saved
@@ -85,9 +90,20 @@ fn load_config() -> conf::Config {
         }
         None => file.clone(),
     };
+    (cfg, file)
+}
+
+fn run_setup(mut cfg: conf::Config, file: conf::Config, disabled: &str) -> conf::Config {
+    if safe::has(disabled, safe::SETUP) {
+        say!("setup: skipped, an earlier boot died while it was open");
+        return cfg;
+    }
     if file.setup_wait_secs > 0 && setup_ui::prompt_for_setup(file.setup_wait_secs) {
         let start = if cfg.address.is_empty() { file.clone() } else { cfg.clone() };
-        match setup_ui::run(&start) {
+        guard::breadcrumb(safe::STEP_SETUP);
+        let outcome = setup_ui::run(&start, safe::has(disabled, safe::BLT));
+        guard::feed();
+        match outcome {
             setup_ui::Done::Save(c) => {
                 say!("config: saved to NVRAM");
                 cfg = c;
@@ -216,9 +232,37 @@ fn mask() -> [u8; 4] {
 fn main() -> Status {
     uefi::helpers::init().unwrap();
     say!("scruple-uefi: UEFI app, no kernel, no bootloader");
-    let cfg = load_config();
-    guard::start(cfg.watchdog_secs);
+    let (loaded, file_cfg) = load_config();
+    if let Some(step) = &loaded.crash_at {
+        guard::set_crash_at(step);
+    }
+    let previous = guard::start(loaded.watchdog_secs);
+    let disabled = guard::remember_crash(previous.as_deref());
+    let mut cfg = run_setup(loaded, file_cfg, &disabled);
+    if !disabled.is_empty() {
+        say!("safe mode: using [{disabled}] workarounds because an earlier boot died there");
+        if safe::has(&disabled, safe::DASHBOARD) {
+            cfg.dashboard = false;
+        }
+        if safe::has(&disabled, safe::THERMAL) {
+            cfg.thermal = false;
+        }
+    }
+    guard::breadcrumb("config loaded");
     say!("pool {}:{} path {} worker {}", cfg.pool_host, cfg.pool_port, cfg.ws_path, cfg.worker);
+    let _ = stats::with(|s| {
+        s.pool = alloc::format!("{}://{}:{}", if cfg.tls { "wss" } else { "ws" }, cfg.pool_host, cfg.pool_port);
+        s.worker = cfg.worker.clone();
+        s.address = cfg.address.clone();
+        s.full_mem = cfg.full_mem;
+        s.jit = cfg.jit;
+        s.status = String::from("starting");
+    });
+    if cfg.dashboard {
+        guard::breadcrumb(safe::STEP_DISPLAY);
+        dash_run::install(&cfg, safe::has(&disabled, safe::BLT));
+    }
+    guard::breadcrumb("display done");
 
     let tsc_hz = calibrate_tsc_hz();
     say!("tsc {} MHz", tsc_hz / 1_000_000);
@@ -228,25 +272,36 @@ fn main() -> Status {
     let mut dev = match net::SnpDevice::open() {
         Ok(d) => d,
         Err(e) => {
+            dash_run::to_console();
             say!("no usable network interface: {e:?}");
             say!("the firmware exposes no UEFI network driver for this card; see the nic lines above");
             say!("halting so this stays on screen, power off to leave");
             loop {
-                boot::stall(Duration::from_secs(60));
+                guard::feed();
+                boot::stall(Duration::from_secs(1));
             }
             #[allow(unreachable_code)]
             return Status::NOT_FOUND;
         }
     };
     let mac = dev.mac();
+    guard::breadcrumb("network device opened");
     say!(
         "nic {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} media_present={}",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], dev.media_present()
     );
 
     let workers = start_aps(cfg.threads);
+    guard::breadcrumb("cores started");
+    let _ = stats::with(|s| {
+        s.cores = workers;
+        s.active = workers;
+        s.status = String::from("selftest");
+    });
+    dash_run::pump(true);
     say!("randomx: ran {} static constructors", randomx_uefi::run_static_constructors());
     let base_flags = randomx_uefi::recommended_flags() & !randomx_uefi::FLAG_JIT;
+    guard::breadcrumb("randomx selftest");
     say!("step: interpreter selftest");
     let _ = randomx_uefi::selftest(base_flags, |m| say!("{m}"));
     if cfg.jit {
@@ -256,7 +311,9 @@ fn main() -> Status {
     say!("step: creating engine");
     let mut engine = miner::Engine::new(workers, cfg.full_mem, cfg.jit);
     say!("step: starting network");
+    guard::breadcrumb("engine created");
     let sensor = if cfg.thermal {
+        guard::breadcrumb(safe::STEP_SENSOR);
         match sensors::Sensor::detect() {
             Ok(s) => {
                 say!("thermal: {} reads {:?} mC, limit {} C, stop at {} C", s.name(), s.read_millicelsius(), cfg.temp_max, cfg.temp_crit);
@@ -276,6 +333,27 @@ fn main() -> Status {
     if cfg.fake_temp.is_some() {
         say!("thermal: SIMULATED temperature ramp for testing");
     }
+    let fan = if cfg.fake_fan.is_some() {
+        say!("fan: SIMULATED speed for testing");
+        None
+    } else if safe::has(&disabled, safe::FAN) {
+        say!("fan: skipped, an earlier boot died while reading it");
+        None
+    } else {
+        guard::breadcrumb(safe::STEP_FAN);
+        match fan::Fan::detect() {
+            Ok(f) => {
+                say!("fan: {} embedded controller reads {:?} rpm", f.machine, f.read_rpm());
+                Some(f)
+            }
+            Err(why) => {
+                say!("fan: no reading ({why})");
+                None
+            }
+        }
+    };
+    let mut fan_rpm: Option<u32> = cfg.fake_fan;
+    let mut last_fan = now();
     let mut last_heat = now();
     let mut temp_mc: Option<i32> = None;
     let mut bsp = worker::WorkerState::new(0);
@@ -346,6 +424,16 @@ fn main() -> Status {
         ($p:expr) => {{
             phase = $p;
             phase_since = now();
+            let label = match phase {
+                Phase::Idle => "waiting to connect",
+                Phase::Resolving => "resolving the pool",
+                Phase::Connecting => "connecting",
+                Phase::TlsHandshake => "tls handshake",
+                Phase::Upgrading => "websocket upgrade",
+                Phase::Hello => "logging in",
+                Phase::Mining => "mining",
+            };
+            let _ = stats::with(|s| s.status = String::from(label));
         }};
     }
 
@@ -353,6 +441,7 @@ fn main() -> Status {
         let t = now();
         iface.poll(t, &mut dev, &mut sockets);
         guard::feed();
+        dash_run::pump(false);
         if crash_armed {
             if let Some(ct) = cfg.crash_test {
                 let (secs, hang) = match ct {
@@ -428,6 +517,7 @@ fn main() -> Status {
                     let servers: Vec<IpAddress> = dns_servers.iter().map(|s| IpAddress::Ipv4(*s)).collect();
                     sockets.get_mut::<dns::Socket>(dns_handle).update_servers(&servers);
                     lease = Some(address);
+                    let _ = stats::with(|s| s.ip = alloc::format!("{}", address.address()));
                     if changed && phase != Phase::Idle {
                         fail = Some("address changed".into());
                         continue;
@@ -694,6 +784,10 @@ fn main() -> Status {
                     }
                     Ok(ServerMsg::Job { job, height, clean }) => {
                         say!("job {} h={height} clean={clean} nonces {}..={}", job.job_id, job.nonce_start, job.nonce_end);
+                        let _ = stats::with(|s| {
+                            s.height = height;
+                            s.difficulty = job.share_difficulty;
+                        });
                         engine.start_job(&job, |m| say!("{m}"));
                         current_header = Some(job.header);
                         current_diff = job.share_difficulty;
@@ -727,6 +821,17 @@ fn main() -> Status {
                         } else {
                             rejected += 1;
                         }
+                        let entry = stats::ShareEntry {
+                            at_secs: unix_time(),
+                            accepted: ok,
+                            block: block_found,
+                            difficulty: current_diff,
+                            reason: reason.clone().unwrap_or_default(),
+                        };
+                        let _ = stats::with(|s| {
+                            s.record_share(entry);
+                            s.difficulty = current_diff;
+                        });
                         say!("share ack accepted={ok} block={block_found} reason={reason:?} total_ok={accepted}");
                     }
                     Ok(ServerMsg::Error(e)) => say!("pool error {e}"),
@@ -755,11 +860,24 @@ fn main() -> Status {
             if backoff.attempts() > 0 && (t - phase_since).total_millis() > STABLE_SESSION_MS {
                 backoff.reset();
             }
+            let _ = stats::with(|s| {
+                s.uptime_secs = (tsc() - boot_tsc) / tsc_hz;
+                s.unix_time = unix_time();
+                s.reconnects = reconnects;
+            });
             if (t - last_rx).total_millis() > SILENCE_TIMEOUT_MS {
                 fail = Some("pool went silent".into());
                 continue;
             }
             engine.bsp_slice(&mut bsp, SLICE_HASHES);
+            if (t - last_fan).total_millis() >= 1_000 {
+                last_fan = t;
+                if let Some(f) = &fan {
+                    fan_rpm = f.read_rpm();
+                } else if let Some(base) = cfg.fake_fan {
+                    fan_rpm = Some(base + ((tsc() - fake_t0) / tsc_hz % 20) as u32 * 50);
+                }
+            }
             if sensor.is_some() || cfg.fake_temp.is_some() {
                 if (t - last_heat).total_millis() >= 1_000 {
                     last_heat = t;
@@ -792,6 +910,14 @@ fn main() -> Status {
                     rate_h0 = h;
                 }
                 link.send(&ws::encode_client_frame(0x1, pool::ping(0, hps).as_bytes(), mask()));
+                let _ = stats::with(|s| {
+                    s.hashes = h;
+                    s.active = heat.active();
+                    s.temp_c = temp_mc.map(|m| m as f32 / 1000.0);
+                    s.fan_rpm = fan_rpm;
+                    s.sensor = sensor.as_ref().map(|x| String::from(x.name())).unwrap_or_default();
+                    s.sample(hps as f32);
+                });
                 say!(
                     "hashrate {hps} H/s on {} cores total {h} mode {} temp {} threads {}",
                     engine.workers(),
@@ -805,6 +931,7 @@ fn main() -> Status {
         if cfg.stop_after > 0 && accepted >= cfg.stop_after {
             let total = engine.hashes();
             say!("SELFTEST OK: accepted={accepted} rejected={rejected} hashes={total} cores={}", engine.workers());
+            dash_run::flush_log();
             guard::mark_clean_exit();
             engine.stop();
             link.send(&ws::encode_client_frame(0x8, &1000u16.to_be_bytes(), mask()));

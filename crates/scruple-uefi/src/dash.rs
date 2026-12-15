@@ -12,11 +12,12 @@ use glass_bench_uefi::run::Screen;
 use glass_bench_uefi::seam::LogSink;
 use glass_bench_widgets::{Align, Id, Look, Query, Responses, Role, Space, Tree, Ui};
 
+use crate::dash_text::{MAX_ROWS, clock_text, duration_text, rate_text, rows_for, share_line, short_address};
 use crate::stats::{ShareEntry, Stats};
 
 const MAIN: u32 = 0;
-const SHARE_ROWS: usize = 8;
-const LOG_ROWS: usize = 9;
+const SHARE_ROWS: usize = MAX_ROWS;
+const LOG_ROWS: usize = MAX_ROWS;
 
 const HASH_CHART: Id = Id::new("dash-hashrate");
 const TEMP_CHART: Id = Id::new("dash-temp");
@@ -91,74 +92,23 @@ impl Snapshot {
     }
 }
 
-pub fn rate_text(hps: f32) -> String {
-    if hps >= 1_000_000.0 {
-        format!("{:.2} MH/s", hps / 1_000_000.0)
-    } else if hps >= 1_000.0 {
-        format!("{:.2} kH/s", hps / 1_000.0)
-    } else {
-        format!("{:.0} H/s", hps)
-    }
-}
-
-pub fn duration_text(secs: u64) -> String {
-    let (d, h, m, s) = (secs / 86_400, secs / 3_600 % 24, secs / 60 % 60, secs % 60);
-    if d > 0 {
-        format!("{d}d {h}h {m}m")
-    } else if h > 0 {
-        format!("{h}h {m}m {s}s")
-    } else {
-        format!("{m}m {s}s")
-    }
-}
-
-pub fn clock_text(unix: u64) -> String {
-    let t = unix % 86_400;
-    format!("{:02}:{:02}:{:02}", t / 3_600, t / 60 % 60, t % 60)
-}
-
-pub fn short_address(a: &str) -> String {
-    if a.len() <= 20 {
-        a.to_string()
-    } else {
-        format!("{}...{}", &a[..10], &a[a.len() - 6..])
-    }
-}
-
-pub fn share_line(e: &ShareEntry, now_unix_secs: u64) -> String {
-    let ago = now_unix_secs.saturating_sub(e.at_secs);
-    let verdict = if e.block {
-        "BLOCK"
-    } else if e.accepted {
-        "accepted"
-    } else {
-        "rejected"
-    };
-    let reason = if e.reason.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", e.reason)
-    };
-    format!("{} ago  {verdict}  diff {}{reason}", duration_text(ago), e.difficulty)
-}
-
 pub struct MinerScreen {
     ui: Ui,
     nav: NavStack<u32>,
     pub snapshot: Snapshot,
     cursor: Option<(f32, f32)>,
     size: (f32, f32),
+    height_dp: f32,
     frames: u64,
     quit: bool,
 }
 
 impl MinerScreen {
     pub fn new(w: usize, h: usize) -> MinerScreen {
+        let scale = glass_bench_core::Scale::fit(w as f32, h as f32, 800.0, 1100.0);
         MinerScreen {
-            ui: Ui::new(
-                Look::cinema().with_quality(glass_bench_paint::Quality::Low),
-                glass_bench_core::Scale::fit(w as f32, h as f32, 800.0, 1100.0),
-            ),
+            height_dp: scale.height_dp,
+            ui: Ui::new(Look::cinema().with_quality(glass_bench_paint::Quality::Low), scale),
             nav: NavStack::new(MAIN),
             snapshot: Snapshot::default(),
             cursor: None,
@@ -184,6 +134,7 @@ impl MinerScreen {
 
     fn build(&self, t: &mut Tree, wide: bool) {
         let s = &self.snapshot;
+        let rows = rows_for(self.height_dp);
         t.col().gap(Space::Sm).pad(Space::Md).align(Align::Stretch);
         t.row().gap(Space::Md).align(Align::Center);
         t.label("scruple-uefi").role(Role::Title).flex(1.0);
@@ -200,7 +151,7 @@ impl MinerScreen {
             t,
             "Shares",
             &format!("{} ok", s.accepted),
-            &format!("{} rejected, {} blocks", s.rejected, s.blocks),
+            &format!("{} rej, {} blk", s.rejected, s.blocks),
         );
         let temp = s.temp_c.map_or("n/a".to_string(), |c| format!("{c:.0} C"));
         Self::stat(t, "Temperature", &temp, if s.sensor.is_empty() { "no sensor" } else { &s.sensor });
@@ -214,7 +165,14 @@ impl MinerScreen {
         );
         t.end();
 
-        let chart_h = if wide { 150.0 } else { 120.0 };
+        let chart_h = (self.height_dp * 0.26).max(100.0);
+        t.row().gap(Space::Sm).align(Align::Stretch);
+        for (title, flex) in [("Hashrate (H/s)", 2.0), ("Temperature (C)", 1.0), ("Fan (rpm)", 1.0)] {
+            t.col().align(Align::Stretch).flex(flex);
+            t.label(title).role(Role::Hint).wrap_lines(1);
+            t.end();
+        }
+        t.end();
         t.row().gap(Space::Sm).align(Align::Stretch);
         t.custom(HASH_CHART, 0.0, chart_h).flex(2.0);
         t.custom(TEMP_CHART, 0.0, chart_h).flex(1.0);
@@ -227,13 +185,13 @@ impl MinerScreen {
         if s.shares.is_empty() {
             t.label("no shares yet").role(Role::Hint).dim();
         }
-        for e in &s.shares {
-            t.label(&share_line(e, s.unix_time)).role(Role::Body).wrap_lines(1);
+        for e in s.shares.iter().take(rows) {
+            t.label(&share_line(e, s.unix_time)).role(Role::Hint).wrap_lines(1);
         }
         t.end();
         t.col().gap(Space::Xs).pad(Space::Md).align(Align::Stretch).flex(1.0).surface(glass_bench_widgets::Surface::Raised);
         t.label("Events").role(Role::Hint);
-        for l in &s.log {
+        for l in s.log.iter().skip(s.log.len().saturating_sub(rows)) {
             t.label(l).role(Role::Hint).wrap_lines(1);
         }
         t.end();

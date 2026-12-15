@@ -1,5 +1,5 @@
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use core::time::Duration;
 
 use alloc::string::String;
@@ -25,12 +25,14 @@ fn read_state() -> Option<String> {
     Some(String::from_utf8_lossy(&data).into_owned())
 }
 
-pub fn start(watchdog_secs: u64) {
+pub fn start(watchdog_secs: u64) -> Option<String> {
     WATCHDOG_SECS.store(watchdog_secs, Ordering::Relaxed);
-    match read_state().as_deref() {
+    let previous = read_state();
+    match previous.as_deref() {
         None => println!("guard: first boot, no earlier run recorded"),
         Some("clean") => println!("guard: previous run exited cleanly"),
         Some("running") => println!("guard: previous run did not finish cleanly (watchdog reset or power loss)"),
+        Some(s) if s.starts_with("running:") => println!("guard: previous run died during: {}", &s[8..]),
         Some(s) if s.starts_with("panic") => println!("guard: previous run ended in a panic: {}", &s[5..].trim_start_matches(':')),
         Some(other) => println!("guard: previous run state {other}"),
     }
@@ -39,11 +41,45 @@ pub fn start(watchdog_secs: u64) {
     if watchdog_secs > 0 {
         println!("guard: watchdog armed for {watchdog_secs} s");
     }
+    previous
+}
+
+static CRASH_AT: AtomicPtr<String> = AtomicPtr::new(core::ptr::null_mut());
+
+pub fn set_crash_at(step: &str) {
+    CRASH_AT.store(alloc::boxed::Box::into_raw(alloc::boxed::Box::new(String::from(step))), Ordering::Release);
+}
+
+pub fn breadcrumb(step: &str) {
+    write_state(&alloc::format!("running:{step}"));
+    let p = CRASH_AT.load(Ordering::Acquire);
+    if !p.is_null() && unsafe { &*p } == step {
+        println!("crash test: hanging at '{step}', the watchdog should reset");
+        loop {
+            core::hint::spin_loop();
+        }
+    }
 }
 
 pub fn feed() {
     let secs = WATCHDOG_SECS.load(Ordering::Relaxed);
     let _ = boot::set_watchdog_timer(secs as usize, WATCHDOG_CODE, None);
+}
+
+pub fn disabled_features() -> String {
+    match runtime::get_variable_boxed(cstr16!("ScrupleDisabled"), &VENDOR) {
+        Ok((data, _)) => String::from_utf8_lossy(&data).into_owned(),
+        Err(_) => String::new(),
+    }
+}
+
+pub fn remember_crash(previous_state: Option<&str>) -> String {
+    let before = disabled_features();
+    let merged = crate::safe::merge(&before, previous_state);
+    if merged != before {
+        let _ = runtime::set_variable(cstr16!("ScrupleDisabled"), &VENDOR, attrs(), merged.as_bytes());
+    }
+    merged
 }
 
 pub fn mark_clean_exit() {

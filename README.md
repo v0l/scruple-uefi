@@ -9,7 +9,7 @@ A UEFI application that mines a `scruple-pool-v1` pool with no operating system.
 | `crates/scruple-uefi/` | The app. `net.rs` is the network device over the firmware's packet interface, `link.rs` and `tls.rs` the plain and TLS transports, `ws.rs` and `pool.rs` the WebSocket and pool protocol, `miner.rs` and `worker.rs` the mining engine and multi-core workers, `conf.rs` the config file. |
 | `crates/randomx-uefi/` | The node's own RandomX C++ (JIT included), vendored and built for UEFI with a small shim. |
 | `tools/testpool/` | A host pool that validates every share with `scruple`'s own `RandomXEngine`, plus host-side tests of the shared modules. |
-| `scripts/` | `run_qemu.sh` (boot under OVMF), `test_matrix.sh` (all QEMU cases), `make_iso.sh` (hybrid ISO for Ventoy). |
+| `scripts/` | `run_qemu.sh` (boot under OVMF), `test_matrix.sh` (all QEMU cases), `run_dashboard.sh` and `run_setup_screen.sh` (screen journeys with screenshots), `make_iso.sh` (hybrid ISO for Ventoy). |
 | `configs/` | An example `scruple.conf`. |
 
 Network is `smoltcp` for DHCP, DNS and TCP over the firmware's raw packet interface. TLS is `rustls` with the pure Rust `rustls-rustcrypto` provider and the Mozilla root set. The clock for certificate checks comes from the firmware RTC, so the machine's time must be right.
@@ -36,6 +36,7 @@ stop_after=0
 - `thermal=true` throttles threads above `temp_max` (default 85) and stops mining above `temp_crit` (default 95). It needs a real AMD or Intel sensor and is skipped under a hypervisor.
 - `ntp=auto` (default) asks the DHCP server's NTP servers first, then `ntp.ubuntu.com`, then `time.google.com`. `ntp=host[:port]` forces one server and `ntp=off` keeps the firmware clock.
 - `watchdog=120` resets the machine if the app stops responding for that many seconds. A panic prints the message, waits 10 seconds and reboots.
+- `dashboard=true` (default) shows the miner screen. `fake_temp=start:peak:seconds` and `fake_fan=rpm` simulate readings for tests.
 
 ## Setup screen
 
@@ -47,6 +48,15 @@ At boot the app prints `press S for setup` for `setup_wait` seconds (default 4, 
 - `setup_mode=WIDTHxHEIGHT` picks the screen mode, otherwise the largest one is used. With no graphics output the app skips the screen and mines with the current settings.
 
 An unattended machine boots straight through after the wait.
+
+## Miner screen
+
+Once running, the app shows a live dashboard on the same framebuffer, redrawn about four times a second. It has the pool and worker, stat cards for hashrate (current and best), shares (accepted, rejected, blocks), temperature, fan and threads, line charts of hashrate, temperature and fan speed over the last two minutes, the share log with age and difficulty, and the event log. The footer shows uptime, block height, share difficulty, average hashrate, reconnects and IP address.
+
+- The dashboard draws through the whole start, including the 2 GB dataset build, with a progress percentage in the status.
+- Esc closes it and prints the last log lines on the text console. Mining carries on. `dashboard=false` skips it and keeps the plain console log.
+- Without a graphics output the app falls back to the console log by itself.
+- Fan speed is read from the embedded controller on ThinkPads only, found from the SMBIOS system record. Every other machine shows `n/a`. Temperature needs the sensor described above.
 
 ## Build
 

@@ -32,6 +32,8 @@ pub struct Config {
     pub temp_max: i32,
     pub temp_crit: i32,
     pub fake_temp: Option<(i32, i32, u64)>,
+    pub fake_fan: Option<u32>,
+    pub crash_at: Option<String>,
     pub watchdog_secs: u64,
     pub ntp: crate::sntp::NtpSetting,
     pub crash_test: Option<CrashTest>,
@@ -58,6 +60,8 @@ impl Default for Config {
             temp_max: 85,
             temp_crit: 95,
             fake_temp: None,
+            fake_fan: None,
+            crash_at: None,
             watchdog_secs: 120,
             ntp: crate::sntp::NtpSetting::Auto,
             crash_test: None,
@@ -158,6 +162,8 @@ pub fn parse(text: &str) -> Result<Config, String> {
                         .ok_or_else(|| alloc::format!("line {}: crash_test is panic:SECS or hang:SECS", n + 1))?,
                 )
             }
+            "crash_at" => c.crash_at = Some(v.to_string()),
+            "fake_fan" => c.fake_fan = Some(v.parse().map_err(|_| alloc::format!("line {}: bad fake_fan", n + 1))?),
             "fake_temp" => {
                 let mut it = v.split(':');
                 let parse = |s: Option<&str>| s.and_then(|x| x.trim().parse::<i64>().ok());

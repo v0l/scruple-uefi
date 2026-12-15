@@ -41,12 +41,12 @@ pub enum Done {
     NoScreen,
 }
 
-pub fn run(start_from: &Config) -> Done {
+pub fn run(start_from: &Config, force_blt: bool) -> Done {
     let wanted = match start_from.setup_mode {
         Some((w, h)) => Wanted::Size(w, h),
         None => Wanted::Largest,
     };
-    let mut display = match start(Options { wanted, force_blt: false, quit_after: None }) {
+    let mut display = match start(Options { wanted, force_blt, quit_after: None }) {
         Ok(d) => d,
         Err(_) => {
             println!("setup: no graphics output, starting with the current settings");
