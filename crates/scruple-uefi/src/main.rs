@@ -16,6 +16,7 @@ mod fan;
 mod glass_setup;
 mod guard;
 mod import;
+mod logvol;
 mod link;
 mod miner;
 mod miner_math;
@@ -232,13 +233,17 @@ fn wait_for_settings(cfg: &mut conf::Config) {
 #[entry]
 fn main() -> Status {
     uefi::helpers::init().unwrap();
-    let log_drive = bootlog::start();
     say!("scruple-uefi: UEFI app, no kernel, no bootloader");
-    match log_drive {
-        Some(i) => say!("bootlog: writing scruple-boot.log on volume {i}"),
-        None => say!("bootlog: no writable volume for scruple-boot.log"),
-    }
     let (loaded, _file_cfg, notice) = load_config();
+    let log = bootlog::start(loaded.log_part.as_deref());
+    for (i, id) in log.ids.iter().enumerate() {
+        say!("volume {i}: id {}", id.as_deref().unwrap_or("none"));
+    }
+    match (log.chosen, &loaded.log_part) {
+        (Some(i), _) => say!("bootlog: writing scruple-boot.log on volume {i}"),
+        (None, Some(id)) => say!("bootlog: no volume has id {id} or it is not writable, no log file"),
+        (None, None) => say!("bootlog: log_part is not set, no log file"),
+    }
     if let Some(step) = &loaded.crash_at {
         guard::set_crash_at(step);
     }

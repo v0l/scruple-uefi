@@ -5,6 +5,9 @@ extern crate alloc;
 #[path = "../../../crates/scruple-uefi/src/conf.rs"]
 mod conf;
 
+#[path = "../../../crates/scruple-uefi/src/logvol.rs"]
+mod logvol;
+
 #[path = "../../../crates/scruple-uefi/src/sntp.rs"]
 mod sntp;
 

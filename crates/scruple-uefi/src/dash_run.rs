@@ -172,10 +172,14 @@ pub fn settings_open() -> bool {
 struct FailureScreen {
     text: String,
     size: (f32, f32),
+    dismissed: bool,
 }
 
 impl Screen for FailureScreen {
-    fn frame(&mut self, _events: &[Event], _dt: f32, _soft: &mut Soft) -> Painter {
+    fn frame(&mut self, events: &[Event], _dt: f32, _soft: &mut Soft) -> Painter {
+        if !events.is_empty() {
+            self.dismissed = true;
+        }
         let (w, h) = self.size;
         let mut p = Painter::new(w, h);
         p.fill(Rect::new(0.0, 0.0, w, h), 0.0, Color::BLACK);
@@ -193,9 +197,11 @@ impl Screen for FailureScreen {
     }
     fn set_cursor(&mut self, _cursor: Option<(f32, f32)>) {}
     fn finished(&self) -> bool {
-        false
+        self.dismissed
     }
-    fn request_finish(&mut self) {}
+    fn request_finish(&mut self) {
+        self.dismissed = true;
+    }
     fn notes(&mut self, _log: &mut dyn glass_bench_uefi::seam::LogSink) {}
     fn heartbeat(&self) -> String {
         String::new()
@@ -213,7 +219,7 @@ pub fn show_failure(text: &str) {
     if !p.is_null() {
         let d = unsafe { &mut *p };
         d.open = false;
-        let mut screen = FailureScreen { text: String::from(text), size: (d.display.w as f32, d.display.h as f32) };
+        let mut screen = FailureScreen { text: String::from(text), size: (d.display.w as f32, d.display.h as f32), dismissed: false };
         d.display.step(&mut screen);
     }
 }

@@ -54,6 +54,7 @@ pub struct Config {
     pub fake_temp: Option<(i32, i32, u64)>,
     pub fake_fan: Option<u32>,
     pub fan_ec: Option<(u8, u8)>,
+    pub log_part: Option<String>,
     pub crash_at: Option<String>,
     pub watchdog_secs: u64,
     pub ntp: crate::sntp::NtpSetting,
@@ -82,6 +83,7 @@ impl Default for Config {
             fake_temp: None,
             fake_fan: None,
             fan_ec: Some((0x84, 0x85)),
+            log_part: None,
             crash_at: None,
             watchdog_secs: 120,
             ntp: crate::sntp::NtpSetting::Auto,
@@ -115,6 +117,10 @@ pub fn serialize(c: &Config) -> String {
         s.push_str(&alloc::format!("mode={w}x{h}\n"));
     }
     s.push_str(&alloc::format!("dashboard={}\n", c.dashboard));
+    match &c.log_part {
+        Some(id) => s.push_str(&alloc::format!("log_part={id}\n")),
+        None => {}
+    }
     match c.fan_ec {
         Some((low, high)) => s.push_str(&alloc::format!("fan_ec={low:#x}:{high:#x}\n")),
         None => s.push_str("fan_ec=off\n"),
@@ -189,6 +195,12 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 )
             }
             "crash_at" => c.crash_at = Some(v.to_string()),
+            "log_part" => {
+                if !crate::logvol::valid_spec(v) {
+                    return Err(alloc::format!("line {}: log_part is a partition id like 81c60eff-02", n + 1));
+                }
+                c.log_part = Some(v.trim().to_string());
+            }
             "fan_ec" => c.fan_ec = parse_fan_ec(v).map_err(|e| alloc::format!("line {}: {e}", n + 1))?,
             "fake_fan" => c.fake_fan = Some(v.parse().map_err(|_| alloc::format!("line {}: bad fake_fan", n + 1))?),
             "fake_temp" => {

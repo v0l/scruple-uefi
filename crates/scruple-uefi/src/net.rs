@@ -13,10 +13,14 @@ pub struct SnpDevice {
 }
 
 fn net_step(text: &str) {
+    net_mark(text);
+    let _ = crate::dash_run::pump(true);
+}
+
+fn net_mark(text: &str) {
     let _ = crate::stats::with(|s| s.status = alloc::format!("{text}..."));
     say!("net: {text}");
     crate::guard::breadcrumb(&alloc::format!("net: {text}"));
-    let _ = crate::dash_run::pump(true);
 }
 
 impl SnpDevice {
@@ -26,8 +30,9 @@ impl SnpDevice {
         if handles.is_empty() {
             net_step("no handle yet, connecting all firmware drivers");
             connect_all();
-            net_step("looking for network handles again");
+            net_mark("drivers connected, no drawing until the handles are read");
             handles = boot::find_handles::<SimpleNetwork>().unwrap_or_default();
+            net_mark(&alloc::format!("found {} network handle(s) after connecting", handles.len()));
         }
         if handles.is_empty() {
             list_pci_nics();
@@ -48,7 +53,7 @@ impl SnpDevice {
     }
 
     fn try_handle(i: usize, handle: uefi::Handle) -> uefi::Result<Self> {
-        net_step(&alloc::format!("opening handle {i}"));
+        net_mark(&alloc::format!("opening handle {i}"));
         let mut snp = boot::open_protocol_exclusive::<SimpleNetwork>(handle).map_err(|e| {
             say!("net[{i}]: exclusive open failed {:?}", e.status());
             e
@@ -63,21 +68,21 @@ impl SnpDevice {
             );
         }
         if snp.mode().state == NetworkState::STOPPED {
-            net_step(&alloc::format!("starting handle {i}"));
+            net_mark(&alloc::format!("starting handle {i}"));
             snp.start().map_err(|e| {
                 say!("net[{i}]: start failed {:?}", e.status());
                 e
             })?;
         }
         if snp.mode().state == NetworkState::STARTED {
-            net_step(&alloc::format!("initializing handle {i}"));
+            net_mark(&alloc::format!("initializing handle {i}"));
             snp.initialize(0, 0).map_err(|e| {
                 say!("net[{i}]: initialize failed {:?}", e.status());
                 e
             })?;
         }
         let mask = snp.mode().receive_filter_mask;
-        net_step(&alloc::format!("setting receive filters on handle {i}"));
+        net_mark(&alloc::format!("setting receive filters on handle {i}"));
         let wanted = (ReceiveFlags::UNICAST | ReceiveFlags::BROADCAST | ReceiveFlags::PROMISCUOUS).bits() & mask;
         if let Err(e) = snp.receive_filters(ReceiveFlags::from_bits_truncate(wanted), ReceiveFlags::empty(), false, None) {
             say!("net[{i}]: receive_filters {:?}, continuing", e.status());

@@ -52,7 +52,6 @@ pub fn set_crash_at(step: &str) {
 
 pub fn breadcrumb(step: &str) {
     crate::bootlog::line(&alloc::format!("step: {step}"));
-    write_state(&alloc::format!("running:{step}"));
     let p = CRASH_AT.load(Ordering::Acquire);
     if !p.is_null() && unsafe { &*p } == step {
         crate::say!("crash test: hanging at '{step}', the watchdog should reset");
@@ -72,6 +71,7 @@ pub fn step_done() {
 }
 
 pub fn risky<R>(step: &str, f: impl FnOnce() -> R) -> R {
+    write_state(&alloc::format!("running:{step}"));
     breadcrumb(step);
     let out = f();
     step_done();
