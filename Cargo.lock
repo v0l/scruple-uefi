@@ -1003,6 +1003,7 @@ dependencies = [
  "sha1",
  "smoltcp",
  "uefi",
+ "uefi-raw",
  "webpki-roots",
 ]
 

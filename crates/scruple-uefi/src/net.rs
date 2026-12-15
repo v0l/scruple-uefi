@@ -108,29 +108,46 @@ fn path_text(h: uefi::Handle) -> alloc::string::String {
         .unwrap_or_default()
 }
 
-fn guards_display(path: &str, display_paths: &[alloc::string::String]) -> bool {
-    !path.is_empty() && display_paths.iter().any(|d| d.starts_with(path))
+#[derive(Debug)]
+#[repr(transparent)]
+#[uefi::proto::unsafe_protocol(uefi_raw::protocol::pci::io::PciIoProtocol::GUID)]
+struct PciIo(uefi_raw::protocol::pci::io::PciIoProtocol);
+
+const PCI_CLASS_NETWORK: u8 = 0x02;
+
+fn pci_class(io: &mut PciIo) -> Option<u8> {
+    use uefi_raw::protocol::pci::io::PciIoProtocolWidth;
+    let mut word: u32 = 0;
+    let this: *mut uefi_raw::protocol::pci::io::PciIoProtocol = &mut io.0;
+    let status = unsafe {
+        ((*this).pci.read)(this, PciIoProtocolWidth::UINT32, 8, 1, (&mut word as *mut u32).cast())
+    };
+    if status.is_success() { Some((word >> 24) as u8) } else { None }
+}
+
+fn connect_network_controllers() -> usize {
+    let handles = boot::find_handles::<PciIo>().unwrap_or_default();
+    let total = handles.len();
+    let mut connected = 0;
+    for (n, h) in handles.into_iter().enumerate() {
+        let class = match boot::open_protocol_exclusive::<PciIo>(h) {
+            Ok(mut io) => pci_class(&mut io),
+            Err(_) => None,
+        };
+        if class != Some(PCI_CLASS_NETWORK) {
+            continue;
+        }
+        let path = path_text(h);
+        crate::guard::breadcrumb(&alloc::format!("net: connecting pci device {n} of {total} {path}"));
+        let _ = boot::connect_controller(h, &[], None, true);
+        connected += 1;
+    }
+    connected
 }
 
 fn connect_all() {
-    use uefi::proto::console::gop::GraphicsOutput;
-    let display_paths: Vec<alloc::string::String> = boot::find_handles::<GraphicsOutput>()
-        .unwrap_or_default()
-        .into_iter()
-        .map(path_text)
-        .collect();
-    if let Ok(all) = boot::locate_handle_buffer(boot::SearchType::AllHandles) {
-        let total = all.len();
-        for (n, h) in all.iter().enumerate() {
-            let path = path_text(*h);
-            if guards_display(&path, &display_paths) {
-                say!("net: leaving {path} alone, the screen depends on it");
-                continue;
-            }
-            crate::guard::breadcrumb(&alloc::format!("net: connecting driver handle {n} of {total} {path}"));
-            let _ = boot::connect_controller(*h, &[], None, true);
-        }
-    }
+    let n = connect_network_controllers();
+    say!("net: connected {n} PCI network controller(s)");
 }
 
 fn list_pci_nics() {
