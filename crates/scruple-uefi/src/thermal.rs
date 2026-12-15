@@ -81,6 +81,13 @@ impl Controller {
         self
     }
 
+    pub fn set_total(&mut self, total: usize) {
+        self.total = total.max(1);
+        self.active = self.total;
+        self.over_since = None;
+        self.stopped = false;
+    }
+
     pub fn enforcing(&self) -> bool {
         self.enforce
     }

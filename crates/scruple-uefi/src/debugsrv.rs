@@ -39,6 +39,8 @@ pub enum Route {
     Cpu,
     Config,
     Reboot,
+    Safe,
+    SafeClear,
     AcpiTable(String),
     NotFound,
 }
@@ -52,9 +54,9 @@ pub enum Access {
 pub fn access(method: &Method, route: &Route) -> Access {
     match (method, route) {
         (_, Route::NotFound) => Access::Open,
-        (Method::Get, Route::Reboot) => Access::WrongMethod,
+        (Method::Get, Route::Reboot) | (Method::Get, Route::SafeClear) => Access::WrongMethod,
         (Method::Get, _) => Access::Open,
-        (Method::Post, Route::Config) | (Method::Post, Route::Reboot) => Access::Open,
+        (Method::Post, Route::Config) | (Method::Post, Route::Reboot) | (Method::Post, Route::SafeClear) => Access::Open,
         (Method::Post, _) => Access::WrongMethod,
     }
 }
@@ -140,6 +142,8 @@ pub fn route(path: &str) -> Route {
         "/acpi" => Route::AcpiList,
         "/superio" => Route::Superio,
         "/cpu" => Route::Cpu,
+        "/safe" => Route::Safe,
+        "/safe/clear" => Route::SafeClear,
         _ => match path.strip_prefix("/acpi/") {
             Some(name) if !name.contains('/') && !name.is_empty() => Route::AcpiTable(String::from(name)),
             _ => Route::NotFound,
@@ -235,7 +239,7 @@ pub fn response_head(status: u16, content_type: &str, length: usize) -> Vec<u8> 
 
 pub fn index_text(w: usize, h: usize) -> String {
     format!(
-        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n/acpi        the firmware ACPI tables, each downloadable as raw AML\n/superio     the Super I/O chip found and its hardware monitor registers\n/cpu         the CPU clock, turbo limits, power state control and temperature limits (Intel)\n/config      GET the running config, POST scruple.conf lines to save them and restart the miner\n/reboot      POST to reset the machine\n"
+        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n/acpi        the firmware ACPI tables, each downloadable as raw AML\n/superio     the Super I/O chip found and its hardware monitor registers\n/cpu         the CPU clock, turbo limits, power state control and temperature limits (Intel)\n/config      GET the running config, POST scruple.conf lines to save them and restart the miner\n/reboot      POST to reset the machine\n/safe        GET the features safe mode switched off after a crash, POST /safe/clear to forget them and restart the miner\n"
     )
 }
 

@@ -83,6 +83,16 @@ fn each_route_takes_only_the_verbs_that_make_sense() {
 }
 
 #[test]
+fn the_safe_mode_record_can_be_read_and_cleared_over_http() {
+    assert_eq!(route("/safe"), Route::Safe);
+    assert_eq!(route("/safe/clear"), Route::SafeClear);
+    assert_eq!(access(&Method::Get, &Route::Safe), Access::Open);
+    assert_eq!(access(&Method::Post, &Route::SafeClear), Access::Open);
+    assert_eq!(access(&Method::Get, &Route::SafeClear), Access::WrongMethod);
+    assert_eq!(access(&Method::Post, &Route::Safe), Access::WrongMethod);
+}
+
+#[test]
 fn the_response_heads_for_the_new_statuses_have_reasons() {
     for (code, reason) in [(405, "Method Not Allowed"), (413, "Payload Too Large"), (500, "Internal Server Error")] {
         let t = String::from_utf8(response_head(code, "text/plain", 0)).unwrap();

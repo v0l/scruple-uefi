@@ -134,6 +134,29 @@ pub fn apply_turbo_here() {
     }
 }
 
+pub fn topology(logical: usize) -> crate::autothreads::Topology {
+    let max_leaf = unsafe { __cpuid(0).eax };
+    let is_amd = &vendor() == b"AuthenticAMD";
+    let cache_leaf = if is_amd { 0x8000_001D } else { 4 };
+    let top = if is_amd { unsafe { __cpuid(0x8000_0000).eax } } else { max_leaf };
+    let mut levels = alloc::vec::Vec::new();
+    if top >= cache_leaf {
+        for i in 0..16 {
+            let r = unsafe { __cpuid_count(cache_leaf, i) };
+            match crate::autothreads::decode_cache(r.eax, r.ebx, r.ecx) {
+                Some(c) => levels.push(c),
+                None => break,
+            }
+        }
+    }
+    let mut per_core = 1;
+    if max_leaf >= 0xB {
+        let r = unsafe { __cpuid_count(0xB, 0) };
+        per_core = crate::autothreads::threads_per_core(r.ebx, r.ecx);
+    }
+    crate::autothreads::Topology { logical, threads_per_core: per_core, l3_bytes: crate::autothreads::l3_total_bytes(&levels, logical) }
+}
+
 static TSC_HZ: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 pub fn set_tsc_hz(hz: u64) {

@@ -10,6 +10,7 @@ mod superio;
 mod superio_io;
 mod sysinfo;
 mod clock;
+mod autothreads;
 mod app;
 mod bootlog;
 mod conf;
@@ -547,6 +548,21 @@ fn mine(
     let mut fan_rpm: Option<u32> = cfg.fake_fan;
     let mut last_fan = now();
     let mut last_heat = now();
+    let mut tuner = if cfg.threads == 0 && !safe::has(disabled, safe::AUTOTHREADS) {
+        let topo = guard::risky(safe::STEP_TOPOLOGY, || sensors::topology(workers));
+        let list = autothreads::candidates(&topo);
+        say!(
+            "threads: {} logical, {} per core, {} MB of L3, candidates {:?}",
+            topo.logical,
+            topo.threads_per_core,
+            topo.l3_bytes / (1024 * 1024),
+            list
+        );
+        autothreads::Tuner::new(list)
+    } else {
+        None
+    };
+    let mut last_tune = now();
     let mut temp_mc: Option<i32> = None;
     let mut bsp = worker::WorkerState::new(0);
 
@@ -1098,6 +1114,35 @@ fn mine(
                 boot::stall(Duration::from_millis(2));
             } else {
                 engine.bsp_slice(&mut bsp, SLICE_HASHES);
+            }
+            if let Some(tn) = tuner.as_mut() {
+                if (t - last_tune).total_millis() >= 200 {
+                    last_tune = t;
+                    match tn.step(t.total_millis() as u64, engine.hashes(), phase == Phase::Mining) {
+                        autothreads::Move::Wait => {}
+                        autothreads::Move::Use(n) => {
+                            say!("threads: trying {n}");
+                            worker::set_active(n);
+                            heat.set_total(n);
+                            let _ = stats::with(|s| {
+                                s.active = n;
+                                s.cores = n;
+                            });
+                        }
+                        autothreads::Move::Finished(v) => {
+                            say!("threads: {}", autothreads::summary(&v));
+                            worker::set_active(v.best);
+                            heat.set_total(v.best);
+                            let _ = stats::with(|s| {
+                                s.active = v.best;
+                                s.cores = v.best;
+                            });
+                            rate_t0 = tsc();
+                            rate_h0 = engine.hashes();
+                            tuner = None;
+                        }
+                    }
+                }
             }
             if (t - last_clock).total_millis() >= 1_000 {
                 last_clock = t;

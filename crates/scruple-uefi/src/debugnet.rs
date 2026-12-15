@@ -57,6 +57,16 @@ impl DebugServer {
             return text_response(405, String::from("method not allowed\n"));
         }
         match (&req.method, &route) {
+            (Method::Post, Route::SafeClear) => {
+                crate::say!("debug: safe mode record cleared over http, restarting the miner");
+                crate::guard::clear_disabled();
+                self.pending = Some(Pending::Restart(self.current.clone()));
+                text_response(200, String::from("cleared, restarting the miner\n"))
+            }
+            (_, Route::Safe) => {
+                let list = crate::guard::disabled_features();
+                text_response(200, if list.is_empty() { String::from("none\n") } else { alloc::format!("{list}\n") })
+            }
             (Method::Post, Route::Reboot) => {
                 crate::say!("debug: reboot requested over http");
                 self.pending = Some(Pending::Reboot);
@@ -194,6 +204,6 @@ fn answer(path: &str, query: &str) -> Sender {
             Some(bytes) => Sender::new(alloc::vec![debugsrv::response_head(200, "application/octet-stream", bytes.len()), bytes]),
             None => text_response(404, String::from("no such table\n")),
         },
-        Route::Config | Route::Reboot | Route::NotFound => text_response(404, String::from("not found\n")),
+        Route::Config | Route::Reboot | Route::Safe | Route::SafeClear | Route::NotFound => text_response(404, String::from("not found\n")),
     }
 }
