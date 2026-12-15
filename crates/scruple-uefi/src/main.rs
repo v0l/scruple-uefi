@@ -498,7 +498,7 @@ fn mine(
     ));
     let mut debug_server = if cfg.debug_port != 0 {
         say!("debug: http on port {}, /screen.bmp and /log", cfg.debug_port);
-        Some(debugnet::DebugServer::new(&mut sockets, cfg.debug_port, debugnet::Settings { token: cfg.debug_token.clone(), current: cfg.clone() }))
+        Some(debugnet::DebugServer::new(&mut sockets, cfg.debug_port, cfg.clone()))
     } else {
         None
     };

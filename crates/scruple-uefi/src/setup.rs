@@ -26,11 +26,10 @@ const TEMP_CRIT: &str = "mining/temp_crit";
 const NTP: &str = "system/ntp";
 const WATCHDOG: &str = "system/watchdog";
 const DEBUG_PORT: &str = "system/debug_port";
-const DEBUG_TOKEN: &str = "system/debug_token";
 const LOG_PART: &str = "system/log_part";
 const FAN_EC: &str = "mining/fan_ec";
 
-pub const TEXT_PATHS: [&str; 12] = [POOL, PATH, ADDRESS, WORKER, THREADS, TEMP_MAX, TEMP_CRIT, FAN_EC, WATCHDOG, DEBUG_PORT, DEBUG_TOKEN, LOG_PART];
+pub const TEXT_PATHS: [&str; 11] = [POOL, PATH, ADDRESS, WORKER, THREADS, TEMP_MAX, TEMP_CRIT, FAN_EC, WATCHDOG, DEBUG_PORT, LOG_PART];
 
 pub struct Setup {
     base: Config,
@@ -62,10 +61,6 @@ fn fan_ec_text(c: &Config) -> String {
 
 fn debug_port_text(c: &Config) -> String {
     if c.debug_port == 0 { "off".to_string() } else { c.debug_port.to_string() }
-}
-
-fn debug_token_text(c: &Config) -> String {
-    if c.debug_token.is_empty() { "off".to_string() } else { c.debug_token.clone() }
 }
 
 fn log_part_text(c: &Config) -> String {
@@ -141,8 +136,7 @@ fn build_model(c: &Config) -> SettingsModel {
                 Section::new(
                     "Debug",
                     alloc::vec![
-                        text_row("debug_port", "Debug web port (screenshot and log, or off)", debug_port_text(c)),
-                        text_row("debug_token", "Debug token for remote changes (or off)", debug_token_text(c)),
+                        text_row("debug_port", "Debug web port (screenshot, log, remote config, or off)", debug_port_text(c)),
                         text_row("log_part", "Log to partition id (or off)", log_part_text(c)),
                     ],
                 ),
@@ -185,7 +179,6 @@ fn apply_text(c: &mut Config, path: &str, value: &str) -> Result<(), String> {
         "ntp" => c.ntp = parsed.ntp,
         "watchdog" => c.watchdog_secs = parsed.watchdog_secs,
         "debug_port" => c.debug_port = parsed.debug_port,
-        "debug_token" => c.debug_token = parsed.debug_token,
         "log_part" => c.log_part = parsed.log_part,
         "fan_ec" => c.fan_ec = parsed.fan_ec,
         _ => return Err(alloc::format!("{key} is not editable")),
@@ -250,7 +243,6 @@ impl Setup {
             NTP => ntp_text(&self.base),
             WATCHDOG => self.base.watchdog_secs.to_string(),
             DEBUG_PORT => debug_port_text(&self.base),
-            DEBUG_TOKEN => debug_token_text(&self.base),
             LOG_PART => log_part_text(&self.base),
             FAN_EC => fan_ec_text(&self.base),
             _ => String::new(),

@@ -112,7 +112,6 @@ fn the_biggest_possible_saved_config_still_fits_the_nvram_limit() {
     c.sni = Some("s".repeat(60));
     c.log_part = Some("a".repeat(36));
     c.debug_port = 65535;
-    c.debug_token = "t".repeat(conf::MAX_TOKEN_LEN);
     c.ntp = sntp::NtpSetting::Host { host: "n".repeat(60), port: 123 };
     let size = conf::serialize(&c).len();
     assert!(size <= MAX_SAVED_BYTES, "{size} bytes is over the {MAX_SAVED_BYTES} byte limit");
@@ -120,13 +119,12 @@ fn the_biggest_possible_saved_config_still_fits_the_nvram_limit() {
 
 #[test]
 fn a_posted_body_changes_only_the_keys_it_names_and_keeps_the_rest() {
-    let base = conf::parse("address=xsl1abc\nworker=old\nthreads=4\ndebug_port=8080\ndebug_token=tokentoken1\n").unwrap();
+    let base = conf::parse("address=xsl1abc\nworker=old\nthreads=4\ndebug_port=8080\n").unwrap();
     let next = conf::apply_body(&base, b"worker=rig7\nthreads=2\n").unwrap();
     assert_eq!(next.worker, "rig7");
     assert_eq!(next.threads, 2);
     assert_eq!(next.address, "xsl1abc");
     assert_eq!(next.debug_port, 8080);
-    assert_eq!(next.debug_token, "tokentoken1");
 }
 
 #[test]
@@ -140,17 +138,10 @@ fn a_bad_or_empty_or_binary_body_is_refused_and_names_the_problem() {
 }
 
 #[test]
-fn the_token_rules_are_length_and_printable_and_off_clears_it() {
-    assert!(conf::valid_token("abcdefgh"));
-    assert!(!conf::valid_token("short"));
-    assert!(!conf::valid_token(&"x".repeat(conf::MAX_TOKEN_LEN + 1)));
-    assert!(!conf::valid_token("has space1"));
-    let c = conf::parse("address=a\ndebug_token=abcdefgh\n").unwrap();
-    assert_eq!(c.debug_token, "abcdefgh");
-    assert_eq!(conf::parse(&conf::serialize(&c)).unwrap().debug_token, "abcdefgh");
-    assert_eq!(conf::parse("address=a\ndebug_token=off\n").unwrap().debug_token, "");
-    assert!(conf::parse("address=a\ndebug_token=short\n").is_err());
-    assert_eq!(conf::parse("address=a\n").unwrap().debug_token, "");
+fn a_removed_key_like_debug_token_is_refused_so_nobody_thinks_it_protects_anything() {
+    assert!(conf::parse("address=a\ndebug_token=abcdefgh\n").unwrap_err().contains("unknown key"));
+    let c = conf::parse("address=a\n").unwrap();
+    assert!(!conf::serialize(&c).contains("token"));
 }
 
 #[test]

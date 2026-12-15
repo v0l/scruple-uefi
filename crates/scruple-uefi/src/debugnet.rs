@@ -5,18 +5,13 @@ use smoltcp::iface::{SocketHandle, SocketSet};
 use smoltcp::socket::tcp;
 
 use crate::conf::{self, Config};
-use crate::debugsrv::{self, Access, Auth, Method, Parsed, Request, Route, Sender};
+use crate::debugsrv::{self, Access, Method, Parsed, Request, Route, Sender};
 
 const IDLE_TIMEOUT_MS: u64 = 15_000;
 
 pub enum Pending {
     Restart(Config),
     Reboot,
-}
-
-pub struct Settings {
-    pub token: String,
-    pub current: Config,
 }
 
 enum State {
@@ -30,19 +25,19 @@ pub struct DebugServer {
     port: u16,
     state: State,
     since_ms: u64,
-    settings: Settings,
+    current: Config,
     pending: Option<Pending>,
     response_queued: bool,
 }
 
 impl DebugServer {
-    pub fn new(sockets: &mut SocketSet<'static>, port: u16, settings: Settings) -> DebugServer {
+    pub fn new(sockets: &mut SocketSet<'static>, port: u16, current: Config) -> DebugServer {
         let socket = tcp::Socket::new(
             tcp::SocketBuffer::new(alloc::vec![0u8; 4096]),
             tcp::SocketBuffer::new(alloc::vec![0u8; 16 * 1024]),
         );
         let handle = sockets.add(socket);
-        let mut s = DebugServer { handle, port, state: State::Listening, since_ms: 0, settings, pending: None, response_queued: false };
+        let mut s = DebugServer { handle, port, state: State::Listening, since_ms: 0, current, pending: None, response_queued: false };
         s.listen(sockets);
         s
     }
@@ -58,16 +53,8 @@ impl DebugServer {
 
     fn respond(&mut self, req: &Request) -> Sender {
         let route = debugsrv::route(&req.path);
-        match debugsrv::access(&req.method, &route) {
-            Access::WrongMethod => return text_response(405, String::from("method not allowed\n")),
-            Access::Open => {}
-            Access::NeedsToken => match debugsrv::authorize(&self.settings.token, req.bearer.as_deref()) {
-                Auth::Allowed => {}
-                Auth::WritesOff => {
-                    return text_response(403, String::from("remote changes are off, set debug_token in scruple.conf\n"));
-                }
-                Auth::Denied => return text_response(401, String::from("unauthorised\n")),
-            },
+        if debugsrv::access(&req.method, &route) == Access::WrongMethod {
+            return text_response(405, String::from("method not allowed\n"));
         }
         match (&req.method, &route) {
             (Method::Post, Route::Reboot) => {
@@ -75,11 +62,11 @@ impl DebugServer {
                 self.pending = Some(Pending::Reboot);
                 text_response(200, String::from("rebooting\n"))
             }
-            (Method::Post, Route::Config) => match conf::apply_body(&self.settings.current, &req.body) {
+            (Method::Post, Route::Config) => match conf::apply_body(&self.current, &req.body) {
                 Ok(next) => match crate::store::save(&next) {
                     Ok(()) => {
                         crate::say!("debug: config written over http, restarting the miner");
-                        self.settings.current = next.clone();
+                        self.current = next.clone();
                         self.pending = Some(Pending::Restart(next));
                         text_response(200, String::from("saved, restarting the miner\n"))
                     }
@@ -87,7 +74,7 @@ impl DebugServer {
                 },
                 Err(e) => text_response(400, alloc::format!("{e}\n")),
             },
-            (_, Route::Config) => text_response(200, debugsrv::public_config(&conf::serialize(&self.settings.current))),
+            (_, Route::Config) => text_response(200, conf::serialize(&self.current)),
             _ => answer(&req.path, &req.query),
         }
     }

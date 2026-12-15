@@ -11,11 +11,11 @@ use debugsrv::*;
 fn a_get_request_line_gives_the_path_and_query() {
     assert_eq!(
         parse_request(b"GET /screen.bmp HTTP/1.1\r\nHost: x\r\n\r\n"),
-        Parsed::Ready(Request { method: Method::Get, path: "/screen.bmp".into(), query: String::new(), bearer: None, body: vec![] })
+        Parsed::Ready(Request { method: Method::Get, path: "/screen.bmp".into(), query: String::new(), body: vec![] })
     );
     assert_eq!(
         parse_request(b"GET /log?n=50 HTTP/1.0\r\n\r\n"),
-        Parsed::Ready(Request { method: Method::Get, path: "/log".into(), query: "n=50".into(), bearer: None, body: vec![] })
+        Parsed::Ready(Request { method: Method::Get, path: "/log".into(), query: "n=50".into(), body: vec![] })
     );
 }
 

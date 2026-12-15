@@ -7,7 +7,6 @@ pub const MAX_BODY_BYTES: usize = 2048;
 pub const MAX_STEP: usize = 16;
 pub const DEFAULT_LOG_LINES: usize = 200;
 pub const MAX_LOG_LINES: usize = 2000;
-pub const SECRET_KEYS: [&str; 1] = ["debug_token"];
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Method {
@@ -20,7 +19,6 @@ pub struct Request {
     pub method: Method,
     pub path: String,
     pub query: String,
-    pub bearer: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -47,15 +45,7 @@ pub enum Route {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Access {
     Open,
-    NeedsToken,
     WrongMethod,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Auth {
-    Allowed,
-    Denied,
-    WritesOff,
 }
 
 pub fn access(method: &Method, route: &Route) -> Access {
@@ -63,44 +53,9 @@ pub fn access(method: &Method, route: &Route) -> Access {
         (_, Route::NotFound) => Access::Open,
         (Method::Get, Route::Reboot) => Access::WrongMethod,
         (Method::Get, _) => Access::Open,
-        (Method::Post, Route::Config) | (Method::Post, Route::Reboot) => Access::NeedsToken,
+        (Method::Post, Route::Config) | (Method::Post, Route::Reboot) => Access::Open,
         (Method::Post, _) => Access::WrongMethod,
     }
-}
-
-fn same_bytes(a: &[u8], b: &[u8]) -> bool {
-    let mut diff = (a.len() != b.len()) as u8;
-    for i in 0..a.len().max(b.len()) {
-        diff |= a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0);
-    }
-    diff == 0
-}
-
-pub fn authorize(token: &str, presented: Option<&str>) -> Auth {
-    if token.is_empty() {
-        return Auth::WritesOff;
-    }
-    match presented {
-        Some(p) if same_bytes(token.as_bytes(), p.as_bytes()) => Auth::Allowed,
-        _ => Auth::Denied,
-    }
-}
-
-pub fn public_config(text: &str) -> String {
-    let mut out = String::new();
-    for line in text.lines() {
-        let key = line.split_once('=').map(|(k, v)| (k.trim(), v.trim()));
-        match key {
-            Some((k, v)) if SECRET_KEYS.contains(&k) && !matches!(v, "off" | "none") => {
-                out.push_str(&format!("# {k} is set and hidden\n"));
-            }
-            _ => {
-                out.push_str(line);
-                out.push('\n');
-            }
-        }
-    }
-    out
 }
 
 fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
@@ -149,10 +104,6 @@ pub fn parse_request(buf: &[u8]) -> Parsed {
         "POST" => Method::Post,
         _ => return Parsed::Refused(405),
     };
-    let bearer = header_value(head, "authorization").and_then(|v| {
-        let (scheme, rest) = v.split_once(' ')?;
-        if scheme.eq_ignore_ascii_case("bearer") { Some(String::from(rest.trim())) } else { None }
-    });
     let mut body = Vec::new();
     if method == Method::Post {
         let len = match header_value(head, "content-length") {
@@ -175,7 +126,7 @@ pub fn parse_request(buf: &[u8]) -> Parsed {
         Some((p, q)) => (p, q),
         None => (target, ""),
     };
-    Parsed::Ready(Request { method, path: String::from(path), query: String::from(query), bearer, body })
+    Parsed::Ready(Request { method, path: String::from(path), query: String::from(query), body })
 }
 
 pub fn route(path: &str) -> Route {
@@ -282,7 +233,7 @@ pub fn response_head(status: u16, content_type: &str, length: usize) -> Vec<u8> 
 
 pub fn index_text(w: usize, h: usize) -> String {
     format!(
-        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n/acpi        the firmware ACPI tables, each downloadable as raw AML\n/superio     the Super I/O chip found and its hardware monitor registers\n/config      GET the running config (the token is hidden), POST a scruple.conf body to save it and restart the miner\n/reboot      POST to reset the machine\n\nPOST needs the header Authorization: Bearer <debug_token>, set debug_token in scruple.conf first.\n"
+        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n/acpi        the firmware ACPI tables, each downloadable as raw AML\n/superio     the Super I/O chip found and its hardware monitor registers\n/config      GET the running config, POST scruple.conf lines to save them and restart the miner\n/reboot      POST to reset the machine\n"
     )
 }
 
