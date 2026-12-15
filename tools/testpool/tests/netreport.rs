@@ -24,6 +24,7 @@ fn the_report_says_what_to_look_for_in_the_firmware_setup() {
     let text = no_interface(&[card("8086:153a", "0:00:19.0")]);
     assert!(text.contains("network stack"));
     assert!(text.contains("restart"));
+    assert!(text.contains("Press any key to scan again"));
 }
 
 #[test]

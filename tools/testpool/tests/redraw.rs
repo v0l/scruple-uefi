@@ -6,7 +6,7 @@ extern crate alloc;
 mod redraw;
 
 use alloc::string::String;
-use redraw::Watch;
+use redraw::{dashboard_wake, Watch};
 
 #[derive(Clone, PartialEq)]
 struct Shown {
@@ -66,6 +66,12 @@ fn the_uptime_tick_repaints_once_a_second_and_no_more() {
         draws += draws_over(&mut w, 20, &s);
     }
     assert_eq!(draws, 5);
+}
+
+#[test]
+fn the_dashboard_wakes_once_a_second_for_the_clock_and_every_frame_while_animating() {
+    assert_eq!(dashboard_wake(false), Some(1.0));
+    assert_eq!(dashboard_wake(true), Some(0.0));
 }
 
 #[test]

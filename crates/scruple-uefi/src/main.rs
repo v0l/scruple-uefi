@@ -288,18 +288,22 @@ fn main() -> Status {
     say!("tsc {} MHz", tsc_hz / 1_000_000);
     let boot_tsc = tsc();
 
-    let mut dev = match stage(safe::STEP_NET, net::SnpDevice::open) {
-        Ok(d) => d,
-        Err(e) => {
-            let text = e.report.clone().unwrap_or_else(|| alloc::format!("No network interface could be started ({:?}).\n\nPower off to leave.", e.status));
-            say!("no usable network interface: {:?}", e.status);
-            dash_run::show_failure(&text);
-            loop {
-                guard::feed();
-                boot::stall(Duration::from_secs(1));
+    let mut dev = loop {
+        match stage(safe::STEP_NET, net::SnpDevice::open) {
+            Ok(d) => break d,
+            Err(e) => {
+                let text = e.report.clone().unwrap_or_else(|| alloc::format!("No network interface could be started ({:?}).\n\nPress any key to scan again, or power off.", e.status));
+                say!("no usable network interface: {:?}", e.status);
+                if !dash_run::is_open() {
+                    say!("{text}");
+                    loop {
+                        guard::feed();
+                        boot::stall(Duration::from_secs(1));
+                    }
+                }
+                dash_run::wait_failure(&text);
+                say!("scanning for a network interface again");
             }
-            #[allow(unreachable_code)]
-            return Status::NOT_FOUND;
         }
     };
     let mac = dev.mac();
@@ -936,7 +940,11 @@ fn mine(
                 fail = Some("pool went silent".into());
                 continue;
             }
-            engine.bsp_slice(&mut bsp, SLICE_HASHES);
+            if dash_run::settings_open() {
+                boot::stall(Duration::from_millis(2));
+            } else {
+                engine.bsp_slice(&mut bsp, SLICE_HASHES);
+            }
             if (t - last_fan).total_millis() >= 1_000 {
                 last_fan = t;
                 if let Some(f) = &fan {

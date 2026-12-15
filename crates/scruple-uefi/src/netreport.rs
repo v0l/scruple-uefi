@@ -17,6 +17,6 @@ pub fn no_interface(cards: &[Card]) -> String {
         }
         text.push_str("\nLook in the firmware setup for a network stack or PXE boot option, enable it and restart.\n");
     }
-    text.push_str("\nPower off to leave.");
+    text.push_str("\nPress any key to scan again, or power off.");
     text
 }

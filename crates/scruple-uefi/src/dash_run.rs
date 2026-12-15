@@ -18,7 +18,7 @@ use crate::stats;
 use crate::store;
 
 const FRAME_EVERY_MS: f32 = 50.0;
-const SETTINGS_FRAME_EVERY_MS: f32 = 30.0;
+const SETTINGS_FRAME_EVERY_MS: f32 = 4.0;
 
 struct NvramPersist;
 
@@ -233,6 +233,21 @@ pub fn show_failure(text: &str) {
         let mut screen = FailureScreen { text: String::from(text), size: (d.display.w as f32, d.display.h as f32), dismissed: false, fresh: true };
         d.display.step(&mut screen);
     }
+}
+
+pub fn wait_failure(text: &str) {
+    show_failure(text);
+    let p = INSTANCE.load(Ordering::Acquire);
+    if p.is_null() {
+        return;
+    }
+    let d = unsafe { &mut *p };
+    let mut screen = FailureScreen { text: String::from(text), size: (d.display.w as f32, d.display.h as f32), dismissed: false, fresh: true };
+    while d.display.step(&mut screen) != Step::Finished {
+        crate::guard::feed();
+        uefi::boot::stall(core::time::Duration::from_millis(20));
+    }
+    d.display.blank();
 }
 
 pub fn to_console() {

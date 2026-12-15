@@ -1,3 +1,9 @@
+pub const CLOCK_TICK_SECS: f32 = 1.0;
+
+pub fn dashboard_wake(animating: bool) -> Option<f32> {
+    if animating { Some(0.0) } else { Some(CLOCK_TICK_SECS) }
+}
+
 pub struct Watch<T> {
     last: Option<T>,
     changed: bool,

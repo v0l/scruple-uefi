@@ -293,7 +293,7 @@ impl Screen for MinerScreen {
     }
 
     fn next_wake(&self) -> Option<f32> {
-        if self.animating() { Some(0.0) } else { None }
+        crate::redraw::dashboard_wake(self.animating())
     }
 
     fn notes(&mut self, _log: &mut dyn LogSink) {}
