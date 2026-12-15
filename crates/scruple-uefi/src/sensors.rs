@@ -71,6 +71,63 @@ fn rdmsr(msr: u32) -> u64 {
     ((hi as u64) << 32) | lo as u64
 }
 
+static TSC_HZ: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub fn set_tsc_hz(hz: u64) {
+    TSC_HZ.store(hz, core::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn tsc_hz() -> u64 {
+    TSC_HZ.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn intel_report(tsc_hz: u64) -> alloc::string::String {
+    let vendor = {
+        let r = unsafe { __cpuid(0) };
+        let mut v = [0u8; 12];
+        v[..4].copy_from_slice(&r.ebx.to_le_bytes());
+        v[4..8].copy_from_slice(&r.edx.to_le_bytes());
+        v[8..].copy_from_slice(&r.ecx.to_le_bytes());
+        v
+    };
+    if &vendor != b"GenuineIntel" {
+        return alloc::string::String::from("clock report is only built for Intel CPUs\n");
+    }
+    let max_leaf = unsafe { __cpuid(0).eax };
+    let leaf1 = unsafe { __cpuid(1) };
+    let leaf6 = if max_leaf >= 6 { Some(unsafe { __cpuid_count(6, 0) }) } else { None };
+    let has_msr = leaf1.edx & (1 << 5) != 0;
+    let has_hwp = leaf6.map(|l| l.eax & (1 << 7) != 0).unwrap_or(false);
+    let has_pkg_therm = leaf6.map(|l| l.eax & (1 << 6) != 0).unwrap_or(false);
+    let has_aperf = leaf6.map(|l| l.ecx & 1 != 0).unwrap_or(false);
+    let read = |ok: bool, msr: u32| if has_msr && ok { Some(rdmsr(msr)) } else { None };
+    let hwp_on = read(has_hwp, 0x770);
+    let hwp_enabled = hwp_on.map(|v| v & 1 != 0).unwrap_or(false);
+    let before = read(has_aperf, 0xE8).zip(read(has_aperf, 0xE7));
+    let t0 = unsafe { core::arch::x86_64::_rdtsc() };
+    while unsafe { core::arch::x86_64::_rdtsc() } - t0 < tsc_hz / 50 {
+        core::hint::spin_loop();
+    }
+    let after = read(has_aperf, 0xE8).zip(read(has_aperf, 0xE7));
+    let clocks = match (before, after) {
+        (Some((a0, m0)), Some((a1, m1))) => Some(crate::cpureport::Clocks { aperf: a1.wrapping_sub(a0), mperf: m1.wrapping_sub(m0) }),
+        _ => None,
+    };
+    crate::cpureport::report(&crate::cpureport::Raw {
+        platform_info: read(true, 0xCE),
+        perf_status: read(true, 0x198),
+        turbo_limits: read(true, 0x1AD),
+        therm_status: read(true, 0x19C),
+        pkg_therm_status: read(has_pkg_therm, 0x1B1),
+        temp_target: read(true, 0x1A2),
+        hwp_enable: hwp_on,
+        hwp_cap: read(hwp_enabled, 0x771),
+        hwp_request: read(hwp_enabled, 0x774),
+        clocks,
+        tsc_hz,
+    })
+}
+
 impl Sensor {
     pub fn detect() -> Result<Sensor, &'static str> {
         if hypervisor_present() {

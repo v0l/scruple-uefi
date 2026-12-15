@@ -36,6 +36,7 @@ pub enum Route {
     Log,
     AcpiList,
     Superio,
+    Cpu,
     Config,
     Reboot,
     AcpiTable(String),
@@ -138,6 +139,7 @@ pub fn route(path: &str) -> Route {
         "/reboot" => Route::Reboot,
         "/acpi" => Route::AcpiList,
         "/superio" => Route::Superio,
+        "/cpu" => Route::Cpu,
         _ => match path.strip_prefix("/acpi/") {
             Some(name) if !name.contains('/') && !name.is_empty() => Route::AcpiTable(String::from(name)),
             _ => Route::NotFound,
@@ -233,7 +235,7 @@ pub fn response_head(status: u16, content_type: &str, length: usize) -> Vec<u8> 
 
 pub fn index_text(w: usize, h: usize) -> String {
     format!(
-        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n/acpi        the firmware ACPI tables, each downloadable as raw AML\n/superio     the Super I/O chip found and its hardware monitor registers\n/config      GET the running config, POST scruple.conf lines to save them and restart the miner\n/reboot      POST to reset the machine\n"
+        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n/acpi        the firmware ACPI tables, each downloadable as raw AML\n/superio     the Super I/O chip found and its hardware monitor registers\n/cpu         the CPU clock, turbo limits, power state control and temperature limits (Intel)\n/config      GET the running config, POST scruple.conf lines to save them and restart the miner\n/reboot      POST to reset the machine\n"
     )
 }
 

@@ -189,6 +189,7 @@ fn answer(path: &str, query: &str) -> Sender {
         },
         Route::AcpiList => text_response(200, crate::acpi::listing()),
         Route::Superio => text_response(200, crate::superio_io::dump()),
+        Route::Cpu => text_response(200, crate::sensors::intel_report(crate::sensors::tsc_hz())),
         Route::AcpiTable(name) => match crate::acpi::table_by_name(&name) {
             Some(bytes) => Sender::new(alloc::vec![debugsrv::response_head(200, "application/octet-stream", bytes.len()), bytes]),
             None => text_response(404, String::from("no such table\n")),

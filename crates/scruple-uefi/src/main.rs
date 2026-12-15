@@ -13,6 +13,7 @@ mod clock;
 mod app;
 mod bootlog;
 mod conf;
+mod cpureport;
 mod dash;
 mod dash_run;
 mod dash_text;
@@ -298,6 +299,7 @@ fn main() -> Status {
 
     let tsc_hz = stage(safe::STEP_CLOCK, calibrate_tsc_hz);
     say!("tsc {} MHz", tsc_hz / 1_000_000);
+    sensors::set_tsc_hz(tsc_hz);
     let boot_tsc = tsc();
 
     let mut dev = loop {

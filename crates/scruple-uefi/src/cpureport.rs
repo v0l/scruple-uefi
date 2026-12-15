@@ -1,0 +1,96 @@
+use alloc::format;
+use alloc::string::String;
+
+#[derive(Default, Clone, Copy)]
+pub struct Raw {
+    pub platform_info: Option<u64>,
+    pub perf_status: Option<u64>,
+    pub turbo_limits: Option<u64>,
+    pub therm_status: Option<u64>,
+    pub pkg_therm_status: Option<u64>,
+    pub temp_target: Option<u64>,
+    pub hwp_enable: Option<u64>,
+    pub hwp_cap: Option<u64>,
+    pub hwp_request: Option<u64>,
+    pub clocks: Option<Clocks>,
+    pub tsc_hz: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Clocks {
+    pub aperf: u64,
+    pub mperf: u64,
+}
+
+pub const BUS_MHZ: u64 = 100;
+
+pub fn effective_mhz(tsc_hz: u64, c: &Clocks) -> Option<u64> {
+    if c.mperf == 0 {
+        return None;
+    }
+    Some((tsc_hz as u128 * c.aperf as u128 / c.mperf as u128 / 1_000_000) as u64)
+}
+
+fn ratio_line(label: &str, ratio: u64) -> String {
+    format!("{label}: ratio {ratio} ({} MHz)\n", ratio * BUS_MHZ)
+}
+
+pub fn report(raw: &Raw) -> String {
+    let mut out = String::new();
+    if let Some(p) = raw.platform_info {
+        out.push_str(&ratio_line("base clock", (p >> 8) & 0xff));
+        let lowest = (p >> 40) & 0xff;
+        if lowest != 0 {
+            out.push_str(&ratio_line("lowest clock", lowest));
+        }
+    }
+    if let Some(s) = raw.perf_status {
+        out.push_str(&ratio_line("requested now (perf status)", (s >> 8) & 0xff));
+    }
+    if let Some(t) = raw.turbo_limits {
+        out.push_str(&ratio_line("turbo limit, 1 core active", t & 0xff));
+        out.push_str(&ratio_line("turbo limit, 8 cores active", (t >> 56) & 0xff));
+    }
+    match (raw.hwp_enable, raw.hwp_cap, raw.hwp_request) {
+        (Some(e), cap, req) => {
+            let on = e & 1 != 0;
+            out.push_str(&format!("hardware p-states: {}\n", if on { "on" } else { "off" }));
+            if let Some(c) = cap {
+                out.push_str(&format!(
+                    "  capability: highest {} guaranteed {} efficient {} lowest {}\n",
+                    c & 0xff,
+                    (c >> 8) & 0xff,
+                    (c >> 16) & 0xff,
+                    (c >> 24) & 0xff
+                ));
+            }
+            if let Some(r) = req {
+                out.push_str(&format!(
+                    "  request: min {} max {} desired {} energy bias {}\n",
+                    r & 0xff,
+                    (r >> 8) & 0xff,
+                    (r >> 16) & 0xff,
+                    (r >> 24) & 0xff
+                ));
+            }
+        }
+        _ => out.push_str("hardware p-states: not supported\n"),
+    }
+    let tjmax = raw.temp_target.map(|t| ((t >> 16) & 0xff) as i64).filter(|t| *t != 0).unwrap_or(100);
+    if let Some(s) = raw.therm_status {
+        let valid = s & (1 << 31) != 0;
+        let readout = ((s >> 16) & 0x7f) as i64;
+        out.push_str(&format!("core 0 sensor: {} C below the limit {readout}, valid {valid}, so {} C (tjmax {tjmax})\n", readout, tjmax - readout));
+        out.push_str(&format!("  throttling now: {}, since reset: {}\n", s & 1 != 0, s & 2 != 0));
+    }
+    if let Some(s) = raw.pkg_therm_status {
+        let valid = s & (1 << 31) != 0;
+        let readout = ((s >> 16) & 0x7f) as i64;
+        out.push_str(&format!("package sensor: {} C, valid {valid}\n", tjmax - readout));
+    }
+    match raw.clocks.as_ref().and_then(|c| effective_mhz(raw.tsc_hz, c)) {
+        Some(mhz) => out.push_str(&format!("effective clock of the boot core while mining: {mhz} MHz (tsc {} MHz)\n", raw.tsc_hz / 1_000_000)),
+        None => out.push_str("effective clock: not measurable on this CPU\n"),
+    }
+    out
+}
