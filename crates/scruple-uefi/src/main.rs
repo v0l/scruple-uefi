@@ -44,6 +44,7 @@ mod sntp;
 mod store;
 mod thermal;
 mod tls;
+mod turbo;
 mod worker;
 mod volumes;
 mod ws;
@@ -142,6 +143,25 @@ fn calibrate_tsc_hz() -> u64 {
     let a = tsc();
     boot::stall(Duration::from_millis(50));
     (tsc() - a) * 20
+}
+
+fn announce_turbo(cfg: &conf::Config, disabled: &str) {
+    if safe::has(disabled, safe::TURBO) {
+        say!("turbo: skipped, an earlier boot died while asking for it. Delete saved settings to try again");
+        return;
+    }
+    let outcome = guard::risky(safe::STEP_TURBO, || {
+        let plan = sensors::plan_turbo(cfg.turbo);
+        if let Ok(ask) = &plan {
+            sensors::set_turbo_ratio(ask.ratio);
+            sensors::apply_turbo_here();
+        }
+        plan
+    });
+    match outcome {
+        Ok(ask) => say!("turbo: {}", turbo::ask_text(&ask)),
+        Err(skip) => say!("turbo: {}", turbo::skip_text(&skip)),
+    }
 }
 
 fn start_aps(want: usize) -> usize {
@@ -327,6 +347,7 @@ fn main() -> Status {
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], dev.media_present()
     );
 
+    announce_turbo(&cfg, &disabled);
     let ap_total = if safe::has(&disabled, safe::CORES) {
         say!("safe mode: mining on the boot processor only");
         worker::set_total(1);

@@ -102,6 +102,38 @@ fn rdmsr(msr: u32) -> u64 {
     ((hi as u64) << 32) | lo as u64
 }
 
+fn wrmsr(msr: u32, value: u64) {
+    unsafe {
+        asm!("wrmsr", in("ecx") msr, in("eax") value as u32, in("edx") (value >> 32) as u32, options(nomem, nostack, preserves_flags));
+    }
+}
+
+static TURBO_RATIO: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub fn plan_turbo(want_turbo: bool) -> Result<crate::turbo::Ask, crate::turbo::Skip> {
+    if &vendor() != b"GenuineIntel" {
+        return Err(crate::turbo::Skip::NoSpeedStep);
+    }
+    let max_leaf = unsafe { __cpuid(0).eax };
+    let msr_ok = unsafe { __cpuid(1).edx } & (1 << 5) != 0;
+    let eist = unsafe { __cpuid(1).ecx } & (1 << 7) != 0;
+    if !msr_ok || max_leaf < 6 {
+        return Err(crate::turbo::Skip::NoSpeedStep);
+    }
+    crate::turbo::plan(want_turbo, eist, rdmsr(0x1A0), rdmsr(0xCE), rdmsr(0x1AD))
+}
+
+pub fn set_turbo_ratio(ratio: u64) {
+    TURBO_RATIO.store(ratio, core::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn apply_turbo_here() {
+    let ratio = TURBO_RATIO.load(core::sync::atomic::Ordering::SeqCst);
+    if ratio != 0 {
+        wrmsr(0x199, crate::turbo::perf_ctl_with(rdmsr(0x199), ratio));
+    }
+}
+
 static TSC_HZ: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 pub fn set_tsc_hz(hz: u64) {

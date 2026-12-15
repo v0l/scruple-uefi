@@ -317,6 +317,7 @@ pub fn init_dataset(cache: &Cache, dataset: &Dataset, mut progress: impl FnMut(u
 pub extern "efiapi" fn ap_main(_arg: *mut core::ffi::c_void) {
     let index = G.next_index.fetch_add(1, Ordering::SeqCst);
     G.alive.fetch_add(1, Ordering::SeqCst);
+    crate::sensors::apply_turbo_here();
     let mut ws = WorkerState::new(index);
     loop {
         match G.mode.load(Ordering::SeqCst) {

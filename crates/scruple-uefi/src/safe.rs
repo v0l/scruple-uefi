@@ -11,6 +11,7 @@ pub const STEP_CLOCK: &str = "timing the processor";
 pub const STEP_SUPERIO: &str = "probing the Super I/O chip";
 pub const STEP_JIT: &str = "testing the mining engine";
 pub const STEP_METER: &str = "reading the processor clock";
+pub const STEP_TURBO: &str = "asking for the turbo clock";
 
 pub const BLT: &str = "blt";
 pub const SETUP: &str = "setup";
@@ -21,6 +22,7 @@ pub const CORES: &str = "cores";
 pub const SUPERIO: &str = "superio";
 pub const JIT: &str = "jit";
 pub const METER: &str = "clockmeter";
+pub const TURBO: &str = "turbo";
 
 const PCI_STEP_PREFIX: &str = "connecting pci ";
 const PCI_SKIP_PREFIX: &str = "skip-pci-";
@@ -86,6 +88,7 @@ pub fn merge(existing: &str, previous_state: Option<&str>) -> String {
         Some(STEP_SUPERIO) => add(existing, SUPERIO),
         Some(STEP_JIT) => add(existing, JIT),
         Some(STEP_METER) => add(existing, METER),
+        Some(STEP_TURBO) => add(existing, TURBO),
         Some(s) if s.starts_with(PCI_STEP_PREFIX) => add(existing, &pci_skip_feature(&s[PCI_STEP_PREFIX.len()..])),
         _ => String::from(existing),
     }

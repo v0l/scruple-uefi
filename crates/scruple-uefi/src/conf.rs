@@ -47,6 +47,7 @@ pub struct Config {
     pub worker: String,
     pub threads: usize,
     pub full_mem: bool,
+    pub turbo: bool,
     pub thermal: bool,
     pub temp_max: i32,
     pub temp_crit: i32,
@@ -76,6 +77,7 @@ impl Default for Config {
             worker: "scruple-uefi".to_string(),
             threads: 0,
             full_mem: false,
+            turbo: true,
             thermal: false,
             temp_max: 80,
             temp_crit: 95,
@@ -108,6 +110,7 @@ pub fn serialize(c: &Config) -> String {
     s.push_str(&alloc::format!("worker={}\n", c.worker));
     s.push_str(&alloc::format!("threads={}\n", c.threads));
     s.push_str(&alloc::format!("full_mem={}\n", c.full_mem));
+    s.push_str(&alloc::format!("turbo={}\n", c.turbo));
     s.push_str(&alloc::format!("thermal={}\n", c.thermal));
     s.push_str(&alloc::format!("temp_target={}\n", c.temp_max));
     s.push_str(&alloc::format!("temp_crit={}\n", c.temp_crit));
@@ -180,6 +183,7 @@ pub fn parse_over(base: Config, text: &str) -> Result<Config, String> {
             "worker" => c.worker = v.to_string(),
             "threads" => c.threads = v.parse().map_err(|_| alloc::format!("line {}: bad threads", n + 1))?,
             "full_mem" => c.full_mem = matches!(v, "1" | "true" | "yes"),
+            "turbo" => c.turbo = !matches!(v, "0" | "false" | "no" | "off"),
             "jit" => {}
             "thermal" => c.thermal = !matches!(v, "0" | "false" | "no"),
             "temp_max" | "temp_target" => c.temp_max = v.parse().map_err(|_| alloc::format!("line {}: bad {k}", n + 1))?,
