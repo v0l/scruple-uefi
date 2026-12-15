@@ -275,6 +275,6 @@ impl Screen for MinerScreen {
     fn notes(&mut self, _log: &mut dyn LogSink) {}
 
     fn heartbeat(&self) -> String {
-        format!("dashboard frames {}", self.frames)
+        format!("dashboard frames {} status {}", self.frames, self.snapshot.status)
     }
 }

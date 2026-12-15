@@ -16,6 +16,26 @@ pub fn parse_crash_test(v: &str) -> Option<CrashTest> {
     }
 }
 
+fn parse_register(s: &str) -> Option<u8> {
+    let s = s.trim();
+    match s.strip_prefix("0x") {
+        Some(h) => u8::from_str_radix(h, 16).ok(),
+        None => s.parse().ok(),
+    }
+}
+
+pub fn parse_fan_ec(v: &str) -> Result<Option<(u8, u8)>, String> {
+    if matches!(v.trim(), "off" | "none" | "0" | "false") {
+        return Ok(None);
+    }
+    let bad = || String::from("fan_ec is LOW:HIGH register numbers such as 0x84:0x85, or off");
+    let (low, high) = v.split_once(':').ok_or_else(bad)?;
+    match (parse_register(low), parse_register(high)) {
+        (Some(l), Some(h)) => Ok(Some((l, h))),
+        _ => Err(bad()),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub pool_host: String,
@@ -33,6 +53,7 @@ pub struct Config {
     pub temp_crit: i32,
     pub fake_temp: Option<(i32, i32, u64)>,
     pub fake_fan: Option<u32>,
+    pub fan_ec: Option<(u8, u8)>,
     pub crash_at: Option<String>,
     pub watchdog_secs: u64,
     pub ntp: crate::sntp::NtpSetting,
@@ -60,6 +81,7 @@ impl Default for Config {
             temp_crit: 95,
             fake_temp: None,
             fake_fan: None,
+            fan_ec: Some((0x84, 0x85)),
             crash_at: None,
             watchdog_secs: 120,
             ntp: crate::sntp::NtpSetting::Auto,
@@ -93,6 +115,10 @@ pub fn serialize(c: &Config) -> String {
         s.push_str(&alloc::format!("mode={w}x{h}\n"));
     }
     s.push_str(&alloc::format!("dashboard={}\n", c.dashboard));
+    match c.fan_ec {
+        Some((low, high)) => s.push_str(&alloc::format!("fan_ec={low:#x}:{high:#x}\n")),
+        None => s.push_str("fan_ec=off\n"),
+    }
     match &c.ntp {
         NtpSetting::Auto => s.push_str("ntp=auto\n"),
         NtpSetting::Off => s.push_str("ntp=off\n"),
@@ -163,6 +189,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 )
             }
             "crash_at" => c.crash_at = Some(v.to_string()),
+            "fan_ec" => c.fan_ec = parse_fan_ec(v).map_err(|e| alloc::format!("line {}: {e}", n + 1))?,
             "fake_fan" => c.fake_fan = Some(v.parse().map_err(|_| alloc::format!("line {}: bad fake_fan", n + 1))?),
             "fake_temp" => {
                 let mut it = v.split(':');

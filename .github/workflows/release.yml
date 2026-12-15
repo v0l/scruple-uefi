@@ -1,0 +1,107 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build as a dry run, nothing is published"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - id: v
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          case "$GITHUB_REF" in
+            refs/tags/v*)
+              test "$tag" = "v$version" || { echo "tag $tag does not match version $version"; exit 1; }
+              ;;
+          esac
+
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/testpool
+      - name: Host tests
+        working-directory: tools/testpool
+        run: cargo test --release --locked
+
+  build:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm mtools xorriso
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the UEFI app
+        run: cargo build --release --locked
+      - name: Name the files
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          mkdir -p dist
+          cp target/x86_64-uefi-sse/release/scruple-uefi.efi "dist/scruple-uefi-${tag}-x86_64.efi"
+      - name: Build the ISO
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          OUT="dist/scruple-uefi-${tag}-x86_64.iso" scripts/make_iso.sh
+      - name: Check the ISO boots to the settings screen under OVMF
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+          scripts/check_iso.sh "$(ls dist/*.iso)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scruple-uefi
+          path: dist/*
+
+  release:
+    needs: [check, host-tests, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: scruple-uefi
+          path: dist
+      - name: Sums and source archive
+        run: |
+          cd dist
+          sha256sum scruple-uefi-* > SHA256SUMS
+          cd ..
+          name="scruple-uefi-${GITHUB_REF_NAME}-source.tar.gz"
+          git ls-files -z | tar --null -T - --transform "s,^,scruple-uefi-${GITHUB_REF_NAME}/," -czf "dist/$name"
+          (cd dist && sha256sum "$name" >> SHA256SUMS)
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

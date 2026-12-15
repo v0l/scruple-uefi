@@ -28,7 +28,7 @@ EOF
 start_qemu() {
     rm -f "$MON" "$ESP/serial.log"
     qemu-system-x86_64 \
-        -machine q35,i8042=off -cpu host -smp 1 -m 2048 -accel kvm \
+        -machine q35,i8042=off -cpu host -smp ${CPUS:-1} -m ${MEM:-2048} -accel kvm \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
         -drive if=pflash,format=raw,file="$ESP/vars.fd" \
         -drive format=raw,file=fat:rw:"$ESP" \

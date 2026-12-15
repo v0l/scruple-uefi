@@ -114,6 +114,26 @@ impl Stats {
         }
     }
 
+    pub fn reset_session(&mut self) {
+        self.accepted = 0;
+        self.rejected = 0;
+        self.blocks = 0;
+        self.hashes = 0;
+        self.shares.clear();
+        self.hashrate.clear();
+        self.temp.clear();
+        self.fan.clear();
+        self.threads.clear();
+        self.best_hps = 0.0;
+        self.pending = Pending::default();
+        self.last_push_secs = None;
+        self.height = 0;
+        self.difficulty = 0;
+        self.reconnects = 0;
+        self.temp_c = None;
+        self.fan_rpm = None;
+    }
+
     pub fn sample(&mut self, hps: f32, now_secs: u64) {
         if hps > self.best_hps {
             self.best_hps = hps;

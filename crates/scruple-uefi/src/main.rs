@@ -11,6 +11,7 @@ mod conf;
 mod dash;
 mod dash_run;
 mod dash_text;
+mod fan;
 mod glass_setup;
 mod guard;
 mod link;
@@ -198,6 +199,37 @@ fn mask() -> [u8; 4] {
     (tsc() as u32).to_le_bytes()
 }
 
+enum Outcome {
+    Restart(conf::Config),
+    Done(Status),
+}
+
+fn publish_config(cfg: &conf::Config, status: &str) {
+    say!("pool {}:{} path {} worker {}", cfg.pool_host, cfg.pool_port, cfg.ws_path, cfg.worker);
+    let _ = stats::with(|s| {
+        s.pool = alloc::format!("{}://{}:{}", if cfg.tls { "wss" } else { "ws" }, cfg.pool_host, cfg.pool_port);
+        s.worker = cfg.worker.clone();
+        s.address = cfg.address.clone();
+        s.full_mem = cfg.full_mem;
+        s.jit = cfg.jit;
+        s.status = String::from(status);
+    });
+}
+
+fn wait_for_settings(cfg: &mut conf::Config) {
+    loop {
+        guard::feed();
+        dash_run::open_settings();
+        if let Some(next) = dash_run::restart_with(dash_run::pump(false)) {
+            if !next.address.is_empty() {
+                *cfg = next;
+                return;
+            }
+        }
+        boot::stall(Duration::from_millis(15));
+    }
+}
+
 #[entry]
 fn main() -> Status {
     uefi::helpers::init().unwrap();
@@ -220,38 +252,27 @@ fn main() -> Status {
         }
     }
     guard::breadcrumb("config loaded");
-    say!("pool {}:{} path {} worker {}", cfg.pool_host, cfg.pool_port, cfg.ws_path, cfg.worker);
-    let _ = stats::with(|s| {
-        s.pool = alloc::format!("{}://{}:{}", if cfg.tls { "wss" } else { "ws" }, cfg.pool_host, cfg.pool_port);
-        s.worker = cfg.worker.clone();
-        s.address = cfg.address.clone();
-        s.full_mem = cfg.full_mem;
-        s.jit = cfg.jit;
-        s.status = String::from(if needs_setup { "waiting for settings" } else { "starting" });
-    });
+    publish_config(&cfg, if needs_setup { "waiting for settings" } else { "starting" });
     if cfg.dashboard || needs_setup {
         guard::breadcrumb(safe::STEP_DISPLAY);
         dash_run::install(&cfg, safe::has(&disabled, safe::BLT), needs_setup);
     }
     guard::breadcrumb("display done");
-    while needs_setup && dash_run::settings_open() {
-        guard::feed();
-        dash_run::apply(dash_run::pump(false));
-        boot::stall(Duration::from_millis(15));
-    }
-    if needs_setup && !dash_run::is_open() {
-        say!("config: no address set and no screen to ask for one");
-        say!("put address=... in scruple.conf on the boot volume and reboot");
-        loop {
-            guard::feed();
-            boot::stall(Duration::from_secs(1));
+    if needs_setup {
+        if !dash_run::is_open() {
+            say!("config: no address set and no screen to ask for one");
+            say!("put address=... in scruple.conf on the boot volume and reboot");
+            loop {
+                guard::feed();
+                boot::stall(Duration::from_secs(1));
+            }
         }
+        wait_for_settings(&mut cfg);
     }
 
     let tsc_hz = calibrate_tsc_hz();
     say!("tsc {} MHz", tsc_hz / 1_000_000);
     let boot_tsc = tsc();
-    let now = || Instant::from_micros((((tsc() - boot_tsc) as u128 * 1_000_000) / tsc_hz as u128) as i64);
 
     let mut dev = match net::SnpDevice::open() {
         Ok(d) => d,
@@ -275,14 +296,42 @@ fn main() -> Status {
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], dev.media_present()
     );
 
-    let workers = start_aps(cfg.threads);
+    let ap_total = start_aps(0);
     guard::breadcrumb("cores started");
+    loop {
+        match mine(&cfg, &disabled, &mut dev, mac, boot_tsc, tsc_hz, ap_total) {
+            Outcome::Done(status) => return status,
+            Outcome::Restart(next) => {
+                let _ = stats::with(|s| s.reset_session());
+                cfg = next;
+                if cfg.address.is_empty() {
+                    publish_config(&cfg, "waiting for settings");
+                    wait_for_settings(&mut cfg);
+                }
+            }
+        }
+    }
+}
+
+fn mine(
+    cfg: &conf::Config,
+    disabled: &str,
+    dev: &mut net::SnpDevice,
+    mac: [u8; 6],
+    boot_tsc: u64,
+    tsc_hz: u64,
+    ap_total: usize,
+) -> Outcome {
+    let now = || Instant::from_micros((((tsc() - boot_tsc) as u128 * 1_000_000) / tsc_hz as u128) as i64);
+    publish_config(cfg, "starting");
+    let workers = if cfg.threads == 0 { ap_total } else { cfg.threads.min(ap_total) }.max(1);
+    worker::set_active(workers);
     let _ = stats::with(|s| {
         s.cores = workers;
         s.active = workers;
         s.status = String::from("selftest");
     });
-    dash_run::apply(dash_run::pump(true));
+    let _ = dash_run::pump(true);
     say!("randomx: ran {} static constructors", randomx_uefi::run_static_constructors());
     let base_flags = randomx_uefi::recommended_flags() & !randomx_uefi::FLAG_JIT;
     guard::breadcrumb("randomx selftest");
@@ -296,7 +345,7 @@ fn main() -> Status {
     let mut engine = miner::Engine::new(workers, cfg.full_mem, cfg.jit);
     say!("step: starting network");
     guard::breadcrumb("engine created");
-    let sensor = if cfg.thermal {
+    let sensor = if cfg.thermal && !safe::has(disabled, safe::THERMAL) {
         guard::breadcrumb(safe::STEP_SENSOR);
         match sensors::Sensor::detect() {
             Ok(s) => {
@@ -317,9 +366,33 @@ fn main() -> Status {
     if cfg.fake_temp.is_some() {
         say!("thermal: SIMULATED temperature ramp for testing");
     }
-    if cfg.fake_fan.is_some() {
-        say!("fan: SIMULATED speed for testing");
-    }
+    let fan = match cfg.fan_ec {
+        _ if cfg.fake_fan.is_some() => {
+            say!("fan: SIMULATED speed for testing");
+            None
+        }
+        Some(_) if safe::has(disabled, safe::FAN) => {
+            say!("fan: skipped, an earlier boot died while reading it");
+            None
+        }
+        Some((low, high)) => {
+            guard::breadcrumb(safe::STEP_FAN);
+            match fan::Fan::open(low, high) {
+                Ok(f) => {
+                    say!("fan: embedded controller registers {low:#x}:{high:#x} read {:?} rpm", f.read_rpm());
+                    Some(f)
+                }
+                Err(why) => {
+                    say!("fan: no reading ({why})");
+                    None
+                }
+            }
+        }
+        None => {
+            say!("fan: reading is off in the settings");
+            None
+        }
+    };
     let mut fan_rpm: Option<u32> = cfg.fake_fan;
     let mut last_fan = now();
     let mut last_heat = now();
@@ -328,7 +401,7 @@ fn main() -> Status {
 
     let mut net_cfg = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
     net_cfg.random_seed = tsc();
-    let mut iface = Interface::new(net_cfg, &mut dev, now());
+    let mut iface = Interface::new(net_cfg, &mut *dev, now());
 
     let mut sockets = SocketSet::new(vec![]);
     let mut dhcp_socket = dhcpv4::Socket::new();
@@ -351,7 +424,7 @@ fn main() -> Status {
             Ok(c) => Some(c),
             Err(e) => {
                 say!("tls: config error {e}");
-                return Status::ABORTED;
+                return Outcome::Done(Status::ABORTED);
             }
         }
     } else {
@@ -407,9 +480,14 @@ fn main() -> Status {
 
     loop {
         let t = now();
-        iface.poll(t, &mut dev, &mut sockets);
+        iface.poll(t, &mut *dev, &mut sockets);
         guard::feed();
-        dash_run::apply(dash_run::pump(false));
+        if let Some(next) = dash_run::restart_with(dash_run::pump(false)) {
+            engine.pause();
+            sockets.get_mut::<tcp::Socket>(tcp_handle).abort();
+            iface.poll(now(), &mut *dev, &mut sockets);
+            return Outcome::Restart(next);
+        }
         if crash_armed {
             if let Some(ct) = cfg.crash_test {
                 let (secs, hang) = match ct {
@@ -757,6 +835,7 @@ fn main() -> Status {
                             s.difficulty = job.share_difficulty;
                         });
                         engine.start_job(&job, |m| say!("{m}"));
+                        let _ = stats::with(|s| s.status = String::from("mining"));
                         current_header = Some(job.header);
                         current_diff = job.share_difficulty;
                         last_rx = now();
@@ -840,7 +919,9 @@ fn main() -> Status {
             engine.bsp_slice(&mut bsp, SLICE_HASHES);
             if (t - last_fan).total_millis() >= 1_000 {
                 last_fan = t;
-                if let Some(base) = cfg.fake_fan {
+                if let Some(f) = &fan {
+                    fan_rpm = f.read_rpm();
+                } else if let Some(base) = cfg.fake_fan {
                     fan_rpm = Some(base + ((tsc() - fake_t0) / tsc_hz % 20) as u32 * 50);
                 }
             }
@@ -905,15 +986,15 @@ fn main() -> Status {
             for _ in 0..50 {
                 let s = sockets.get_mut::<tcp::Socket>(tcp_handle);
                 link.pump(s, &mut rx);
-                iface.poll(now(), &mut dev, &mut sockets);
+                iface.poll(now(), &mut *dev, &mut sockets);
                 if link.flushed() {
                     break;
                 }
             }
             sockets.get_mut::<tcp::Socket>(tcp_handle).close();
-            iface.poll(now(), &mut dev, &mut sockets);
+            iface.poll(now(), &mut *dev, &mut sockets);
             boot::stall(Duration::from_secs(1));
-            return Status::SUCCESS;
+            return Outcome::Done(Status::SUCCESS);
         }
     }
 }

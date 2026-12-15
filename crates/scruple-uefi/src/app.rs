@@ -90,6 +90,14 @@ impl AppScreen {
     pub fn needs_setup(&self) -> bool {
         self.config.address.is_empty()
     }
+
+    pub fn settle(&mut self, applied: Option<Config>) {
+        self.action = Action::None;
+        if let Some(c) = applied {
+            self.config = c;
+        }
+        self.close_settings();
+    }
 }
 
 impl Screen for AppScreen {

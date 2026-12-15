@@ -67,24 +67,41 @@ pub fn is_open() -> bool {
 
 fn dataset_progress(pct: u64) {
     let _ = stats::with(|s| s.status = alloc::format!("building the 2 GB dataset {pct}%"));
-    apply(pump(true));
+    let _ = pump(true);
 }
 
-pub fn apply(action: Action) {
-    match action {
-        Action::None => return,
-        Action::Save(_) => say!("config: saved to NVRAM, restarting the miner"),
+pub fn restart_with(action: Action) -> Option<Config> {
+    let next = match action {
+        Action::None => return None,
+        Action::Save(c) => {
+            say!("config: saved to NVRAM, restarting the miner");
+            c
+        }
         Action::Reset => match store::reset() {
-            Ok(()) => say!("config: saved settings deleted, restarting the miner"),
+            Ok(()) => {
+                say!("config: saved settings deleted, restarting the miner");
+                crate::load_config().0
+            }
             Err(e) => {
                 say!("config: reset failed: {e}");
-                return;
+                with_instance(|d| d.screen.settle(None));
+                return None;
             }
         },
+    };
+    with_instance(|d| d.screen.settle(Some(next.clone())));
+    Some(next)
+}
+
+fn with_instance(f: impl FnOnce(&mut Dashboard)) {
+    let p = INSTANCE.load(Ordering::Acquire);
+    if !p.is_null() {
+        f(unsafe { &mut *p });
     }
-    flush_log();
-    crate::guard::mark_clean_exit();
-    uefi::runtime::reset(uefi::runtime::ResetType::COLD, uefi::Status::SUCCESS, None);
+}
+
+pub fn open_settings() {
+    with_instance(|d| d.screen.open_settings());
 }
 
 pub fn flush_log() {
