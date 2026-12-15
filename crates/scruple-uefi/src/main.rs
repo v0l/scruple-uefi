@@ -27,6 +27,8 @@ mod pool;
 mod pxeconf;
 mod redraw;
 mod retry;
+mod debugnet;
+mod debugsrv;
 mod machine;
 mod safe;
 mod sensors;
@@ -382,9 +384,9 @@ fn mine(
         guard::risky(safe::STEP_SENSOR, || match sensors::Sensor::detect() {
             Ok(s) => {
                 if cfg.thermal {
-                    say!("thermal: {} reads {:?} mC, limit {} C, stop at {} C", s.name(), s.read_millicelsius(), cfg.temp_max, cfg.temp_crit);
+                    say!("thermal: {} reads {:?} mC, holding {} C by reducing threads slowly, stop at {} C", s.name(), s.read_millicelsius(), cfg.temp_max, cfg.temp_crit);
                 } else {
-                    say!("thermal: {} reads {:?} mC, shown only, the limit is off", s.name(), s.read_millicelsius());
+                    say!("thermal: {} reads {:?} mC, shown only, every thread keeps running", s.name(), s.read_millicelsius());
                 }
                 Some(s)
             }
@@ -462,6 +464,12 @@ fn mine(
         tcp::SocketBuffer::new(vec![0u8; 16 * 1024]),
         tcp::SocketBuffer::new(vec![0u8; 16 * 1024]),
     ));
+    let mut debug_server = if cfg.debug_port != 0 {
+        say!("debug: http on port {}, /screen.bmp and /log", cfg.debug_port);
+        Some(debugnet::DebugServer::new(&mut sockets, cfg.debug_port))
+    } else {
+        None
+    };
 
     let mut link = link::Link::plain();
     let tls_config = if cfg.tls {
@@ -526,6 +534,10 @@ fn mine(
     loop {
         let t = now();
         iface.poll(t, &mut *dev, &mut sockets);
+        if let Some(server) = debug_server.as_mut() {
+            server.poll(&mut sockets, t.total_millis() as u64);
+            iface.poll(t, &mut *dev, &mut sockets);
+        }
         guard::feed();
         if let Some(next) = dash_run::restart_with(dash_run::pump(false)) {
             engine.pause();
@@ -983,7 +995,7 @@ fn mine(
                         _ => None,
                     };
                     let before = heat.active();
-                    let after = heat.update(temp_mc);
+                    let after = heat.update(temp_mc, t.total_millis() as u64);
                     if after != before {
                         worker::set_active(after);
                         say!("thermal: {:?} mC, mining threads {before} -> {after} of {}", temp_mc, heat.total());

@@ -30,7 +30,7 @@ full_mem=$FULL_MEM
 jit=${JIT:-true}
 stop_after=$ACCEPT
 dashboard=${DASHBOARD:-false}
-thermal=${THERMAL_ON:-true}
+thermal=${THERMAL_ON:-false}
 EOF
 if [ -n "${FAKE_FAN:-}" ]; then echo "fake_fan=$FAKE_FAN" >> "$ESP/scruple.conf"; fi
 if [ -n "${NTP_CONF:-}" ]; then

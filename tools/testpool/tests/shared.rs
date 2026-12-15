@@ -77,6 +77,29 @@ fn every_saved_field_survives_a_serialize_and_parse_round_trip() {
 }
 
 #[test]
+fn the_thermal_limit_is_off_by_default_the_target_is_eighty_and_the_old_key_still_reads() {
+    let c = conf::parse("address=xsl1abc\n").unwrap();
+    assert!(!c.thermal);
+    assert_eq!(c.temp_max, 80);
+    assert_eq!(c.temp_crit, 95);
+    assert_eq!(conf::parse("address=xsl1abc\ntemp_target=75\n").unwrap().temp_max, 75);
+    assert_eq!(conf::parse("address=xsl1abc\ntemp_max=70\n").unwrap().temp_max, 70);
+    assert!(conf::serialize(&c).contains("temp_target=80"));
+    assert!(conf::parse("address=xsl1abc\ntemp_target=hot\n").is_err());
+}
+
+#[test]
+fn the_debug_port_is_off_by_default_and_survives_a_round_trip() {
+    assert_eq!(conf::parse("address=xsl1abc\n").unwrap().debug_port, 0);
+    let c = conf::parse("address=xsl1abc\ndebug_port=8080\n").unwrap();
+    assert_eq!(c.debug_port, 8080);
+    assert_eq!(conf::parse(&conf::serialize(&c)).unwrap().debug_port, 8080);
+    assert!(!conf::serialize(&conf::parse("address=xsl1abc\n").unwrap()).contains("debug_port"));
+    assert!(conf::parse("address=xsl1abc\ndebug_port=http\n").is_err());
+    assert!(conf::parse("address=xsl1abc\ndebug_port=70000\n").is_err());
+}
+
+#[test]
 fn rejects_bad_lines() {
     assert!(conf::parse("pool=host:notaport").is_err());
     assert!(conf::parse("bogus=1").is_err());

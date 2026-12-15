@@ -1,0 +1,183 @@
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+pub const MAX_HEAD_BYTES: usize = 4096;
+pub const MAX_STEP: usize = 16;
+pub const DEFAULT_LOG_LINES: usize = 200;
+pub const MAX_LOG_LINES: usize = 2000;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Request {
+    pub path: String,
+    pub query: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Parsed {
+    Incomplete,
+    Ready(Request),
+    Refused(u16),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Route {
+    Index,
+    Screen,
+    Log,
+    NotFound,
+}
+
+pub fn parse_request(buf: &[u8]) -> Parsed {
+    if buf.len() > MAX_HEAD_BYTES {
+        return Parsed::Refused(431);
+    }
+    let Some(end) = buf.windows(2).position(|w| w == b"\r\n") else {
+        return Parsed::Incomplete;
+    };
+    let line = &buf[..end];
+    let Ok(line) = core::str::from_utf8(line) else {
+        return Parsed::Refused(400);
+    };
+    let mut parts = line.split(' ');
+    let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next()) else {
+        return Parsed::Refused(400);
+    };
+    if !version.starts_with("HTTP/") || !target.starts_with('/') {
+        return Parsed::Refused(400);
+    }
+    let complete = buf.windows(4).any(|w| w == b"\r\n\r\n");
+    if !complete {
+        return Parsed::Incomplete;
+    }
+    if method != "GET" {
+        return Parsed::Refused(405);
+    }
+    let (path, query) = match target.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => (target, ""),
+    };
+    Parsed::Ready(Request { path: String::from(path), query: String::from(query) })
+}
+
+pub fn route(path: &str) -> Route {
+    match path {
+        "/" => Route::Index,
+        "/screen.bmp" => Route::Screen,
+        "/log" => Route::Log,
+        _ => Route::NotFound,
+    }
+}
+
+fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
+}
+
+pub fn scale_step(query: &str) -> usize {
+    match query_value(query, "scale").and_then(|v| v.parse::<usize>().ok()) {
+        Some(0) | None => 1,
+        Some(n) => n.min(MAX_STEP),
+    }
+}
+
+pub fn line_limit(query: &str) -> usize {
+    match query_value(query, "n").and_then(|v| v.parse::<usize>().ok()) {
+        Some(0) | None => DEFAULT_LOG_LINES,
+        Some(n) => n.min(MAX_LOG_LINES),
+    }
+}
+
+pub fn bmp_row_bytes(w: usize) -> usize {
+    (w * 3).div_ceil(4) * 4
+}
+
+pub fn bmp_len(w: usize, h: usize) -> usize {
+    54 + bmp_row_bytes(w) * h
+}
+
+pub fn bmp_header(w: usize, h: usize) -> Vec<u8> {
+    let mut v = Vec::with_capacity(54);
+    v.extend_from_slice(b"BM");
+    v.extend_from_slice(&(bmp_len(w, h) as u32).to_le_bytes());
+    v.extend_from_slice(&[0, 0, 0, 0]);
+    v.extend_from_slice(&54u32.to_le_bytes());
+    v.extend_from_slice(&40u32.to_le_bytes());
+    v.extend_from_slice(&(w as i32).to_le_bytes());
+    v.extend_from_slice(&(h as i32).to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&24u16.to_le_bytes());
+    v.extend_from_slice(&0u32.to_le_bytes());
+    v.extend_from_slice(&((bmp_row_bytes(w) * h) as u32).to_le_bytes());
+    v.extend_from_slice(&2835u32.to_le_bytes());
+    v.extend_from_slice(&2835u32.to_le_bytes());
+    v.extend_from_slice(&0u32.to_le_bytes());
+    v.extend_from_slice(&0u32.to_le_bytes());
+    v
+}
+
+pub fn bmp_row(rgb: &[u8], w: usize, y: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bmp_row_bytes(w));
+    let row = &rgb[y * w * 3..(y + 1) * w * 3];
+    for px in row.chunks_exact(3) {
+        out.extend_from_slice(&[px[2], px[1], px[0]]);
+    }
+    while out.len() < bmp_row_bytes(w) {
+        out.push(0);
+    }
+    out
+}
+
+pub fn bmp_row_for_send(rgb: &[u8], w: usize, h: usize, sent_rows: usize) -> Vec<u8> {
+    bmp_row(rgb, w, h - 1 - sent_rows)
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        503 => "Service Unavailable",
+        _ => "Error",
+    }
+}
+
+pub fn response_head(status: u16, content_type: &str, length: usize) -> Vec<u8> {
+    format!(
+        "HTTP/1.0 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {length}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n",
+        reason(status)
+    )
+    .into_bytes()
+}
+
+pub fn index_text(w: usize, h: usize) -> String {
+    format!(
+        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n"
+    )
+}
+
+pub struct Sender {
+    parts: Vec<Vec<u8>>,
+    part: usize,
+    at: usize,
+}
+
+impl Sender {
+    pub fn new(parts: Vec<Vec<u8>>) -> Sender {
+        Sender { parts, part: 0, at: 0 }
+    }
+
+    pub fn next_chunk(&mut self, max: usize) -> Option<Vec<u8>> {
+        while self.part < self.parts.len() && self.at >= self.parts[self.part].len() {
+            self.part += 1;
+            self.at = 0;
+        }
+        let p = self.parts.get(self.part)?;
+        let end = (self.at + max).min(p.len());
+        let out = p[self.at..end].to_vec();
+        self.at = end;
+        Some(out)
+    }
+}

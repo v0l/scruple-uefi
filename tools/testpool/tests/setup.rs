@@ -143,11 +143,11 @@ fn toggles_update_the_config_and_the_model() {
 }
 
 #[test]
-fn temperature_limit_must_stay_below_the_stop_temperature() {
+fn temperature_target_must_stay_below_the_stop_temperature() {
     let mut s = Setup::new(&base());
     assert!(s.edit("mining/temp_max", "99").is_err());
     assert!(s.edit("mining/temp_crit", "70").is_err());
-    assert_eq!(s.text_of("mining/temp_max"), "85");
+    assert_eq!(s.text_of("mining/temp_max"), "80");
     assert_eq!(s.text_of("mining/temp_crit"), "95");
     assert_eq!(s.edit("mining/temp_crit", "100"), Ok(()));
     assert_eq!(s.edit("mining/temp_max", "99"), Ok(()));

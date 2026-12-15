@@ -91,9 +91,9 @@ fn build_model(c: &Config) -> SettingsModel {
                 Section::new(
                     "Heat",
                     alloc::vec![
-                        Row::toggle("thermal", "Temperature limit", c.thermal),
-                        text_row("temp_max", "Throttle above (C)", c.temp_max.to_string()),
-                        text_row("temp_crit", "Stop above (C)", c.temp_crit.to_string()),
+                        Row::toggle("thermal", "Reduce threads to hold a target temperature", c.thermal),
+                        text_row("temp_max", "Target temperature (C)", c.temp_max.to_string()),
+                        text_row("temp_crit", "Stop mining above (C)", c.temp_crit.to_string()),
                     ],
                 ),
             ],
@@ -150,7 +150,7 @@ fn apply_text(c: &mut Config, path: &str, value: &str) -> Result<(), String> {
         _ => return Err(alloc::format!("{key} is not editable")),
     }
     if c.temp_max >= c.temp_crit {
-        return Err("throttle temperature must be below the stop temperature".to_string());
+        return Err("the target temperature must be below the stop temperature".to_string());
     }
     Ok(())
 }

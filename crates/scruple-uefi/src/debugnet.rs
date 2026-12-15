@@ -1,0 +1,143 @@
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use smoltcp::iface::{SocketHandle, SocketSet};
+use smoltcp::socket::tcp;
+
+use crate::debugsrv::{self, Parsed, Route, Sender};
+
+const IDLE_TIMEOUT_MS: u64 = 15_000;
+
+enum State {
+    Listening,
+    Reading(Vec<u8>),
+    Sending(Sender),
+}
+
+pub struct DebugServer {
+    handle: SocketHandle,
+    port: u16,
+    state: State,
+    since_ms: u64,
+}
+
+impl DebugServer {
+    pub fn new(sockets: &mut SocketSet<'static>, port: u16) -> DebugServer {
+        let socket = tcp::Socket::new(
+            tcp::SocketBuffer::new(alloc::vec![0u8; 2048]),
+            tcp::SocketBuffer::new(alloc::vec![0u8; 16 * 1024]),
+        );
+        let handle = sockets.add(socket);
+        let mut s = DebugServer { handle, port, state: State::Listening, since_ms: 0 };
+        s.listen(sockets);
+        s
+    }
+
+    fn listen(&mut self, sockets: &mut SocketSet<'static>) {
+        let sock = sockets.get_mut::<tcp::Socket>(self.handle);
+        sock.abort();
+        let _ = sock.listen(self.port);
+        self.state = State::Listening;
+    }
+
+    pub fn poll(&mut self, sockets: &mut SocketSet<'static>, now_ms: u64) {
+        let sock = sockets.get_mut::<tcp::Socket>(self.handle);
+        let state = core::mem::replace(&mut self.state, State::Listening);
+        match state {
+            State::Listening => {
+                if sock.is_active() {
+                    self.since_ms = now_ms;
+                    self.state = State::Reading(Vec::new());
+                } else if !sock.is_listening() {
+                    self.listen(sockets);
+                }
+            }
+            State::Reading(mut buf) => {
+                if now_ms.saturating_sub(self.since_ms) > IDLE_TIMEOUT_MS || !sock.is_active() {
+                    self.listen(sockets);
+                    return;
+                }
+                if sock.can_recv() {
+                    let _ = sock.recv(|d| {
+                        buf.extend_from_slice(d);
+                        (d.len(), ())
+                    });
+                }
+                match debugsrv::parse_request(&buf) {
+                    Parsed::Incomplete => self.state = State::Reading(buf),
+                    Parsed::Refused(code) => {
+                        let body = alloc::format!("{code}\n").into_bytes();
+                        let mut head = debugsrv::response_head(code, "text/plain", body.len());
+                        head.extend_from_slice(&body);
+                        self.since_ms = now_ms;
+                        self.state = State::Sending(Sender::new(alloc::vec![head]));
+                    }
+                    Parsed::Ready(req) => {
+                        self.since_ms = now_ms;
+                        self.state = State::Sending(answer(&req.path, &req.query));
+                    }
+                }
+            }
+            State::Sending(mut sender) => {
+                if now_ms.saturating_sub(self.since_ms) > IDLE_TIMEOUT_MS * 4 || !sock.is_active() {
+                    self.listen(sockets);
+                    return;
+                }
+                while sock.can_send() {
+                    let room = sock.send_capacity() - sock.send_queue();
+                    if room == 0 {
+                        break;
+                    }
+                    match sender.next_chunk(room.min(4096)) {
+                        Some(chunk) => {
+                            let _ = sock.send_slice(&chunk);
+                            self.since_ms = now_ms;
+                        }
+                        None => {
+                            sock.close();
+                            self.state = State::Listening;
+                            return;
+                        }
+                    }
+                }
+                self.state = State::Sending(sender);
+            }
+        }
+    }
+}
+
+fn text_response(status: u16, body: String) -> Sender {
+    let bytes = body.into_bytes();
+    Sender::new(alloc::vec![debugsrv::response_head(status, "text/plain; charset=utf-8", bytes.len()), bytes])
+}
+
+fn answer(path: &str, query: &str) -> Sender {
+    match debugsrv::route(path) {
+        Route::Index => {
+            let (w, h) = crate::dash_run::screen_size().unwrap_or((0, 0));
+            text_response(200, debugsrv::index_text(w, h))
+        }
+        Route::Log => {
+            let n = debugsrv::line_limit(query);
+            let mut text = String::new();
+            let _ = crate::stats::with(|s| {
+                for l in s.last_log(n) {
+                    text.push_str(l);
+                    text.push('\n');
+                }
+            });
+            text_response(200, text)
+        }
+        Route::Screen => match crate::dash_run::capture(debugsrv::scale_step(query)) {
+            Some(c) => {
+                let mut parts = alloc::vec![debugsrv::response_head(200, "image/bmp", debugsrv::bmp_len(c.w, c.h)), debugsrv::bmp_header(c.w, c.h)];
+                for y in 0..c.h {
+                    parts.push(debugsrv::bmp_row_for_send(&c.rgb, c.w, c.h, y));
+                }
+                Sender::new(parts)
+            }
+            None => text_response(503, String::from("no screen to capture\n")),
+        },
+        Route::NotFound => text_response(404, String::from("not found\n")),
+    }
+}

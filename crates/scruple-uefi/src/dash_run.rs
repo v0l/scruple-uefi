@@ -131,6 +131,24 @@ pub fn flush_log() {
     }
 }
 
+pub fn screen_size() -> Option<(usize, usize)> {
+    let p = INSTANCE.load(Ordering::Acquire);
+    if p.is_null() {
+        return None;
+    }
+    let d = unsafe { &*p };
+    Some((d.display.w, d.display.h))
+}
+
+pub fn capture(step: usize) -> Option<glass_bench_uefi::firmware::Capture> {
+    let p = INSTANCE.load(Ordering::Acquire);
+    if p.is_null() {
+        return None;
+    }
+    let d = unsafe { &mut *p };
+    d.display.capture(step)
+}
+
 pub fn pump(force: bool) -> Action {
     let p = INSTANCE.load(Ordering::Acquire);
     if p.is_null() {

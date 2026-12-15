@@ -55,6 +55,7 @@ pub struct Config {
     pub fake_fan: Option<u32>,
     pub fan_ec: Option<(u8, u8)>,
     pub log_part: Option<String>,
+    pub debug_port: u16,
     pub crash_at: Option<String>,
     pub watchdog_secs: u64,
     pub ntp: crate::sntp::NtpSetting,
@@ -77,13 +78,14 @@ impl Default for Config {
             threads: 0,
             full_mem: false,
             jit: true,
-            thermal: true,
-            temp_max: 85,
+            thermal: false,
+            temp_max: 80,
             temp_crit: 95,
             fake_temp: None,
             fake_fan: None,
             fan_ec: Some((0x84, 0x85)),
             log_part: None,
+            debug_port: 0,
             crash_at: None,
             watchdog_secs: 120,
             ntp: crate::sntp::NtpSetting::Auto,
@@ -110,7 +112,7 @@ pub fn serialize(c: &Config) -> String {
     s.push_str(&alloc::format!("full_mem={}\n", c.full_mem));
     s.push_str(&alloc::format!("jit={}\n", c.jit));
     s.push_str(&alloc::format!("thermal={}\n", c.thermal));
-    s.push_str(&alloc::format!("temp_max={}\n", c.temp_max));
+    s.push_str(&alloc::format!("temp_target={}\n", c.temp_max));
     s.push_str(&alloc::format!("temp_crit={}\n", c.temp_crit));
     s.push_str(&alloc::format!("watchdog={}\n", c.watchdog_secs));
     if let Some((w, h)) = c.screen_mode {
@@ -120,6 +122,9 @@ pub fn serialize(c: &Config) -> String {
     match &c.log_part {
         Some(id) => s.push_str(&alloc::format!("log_part={id}\n")),
         None => {}
+    }
+    if c.debug_port != 0 {
+        s.push_str(&alloc::format!("debug_port={}\n", c.debug_port));
     }
     match c.fan_ec {
         Some((low, high)) => s.push_str(&alloc::format!("fan_ec={low:#x}:{high:#x}\n")),
@@ -170,7 +175,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
             "full_mem" => c.full_mem = matches!(v, "1" | "true" | "yes"),
             "jit" => c.jit = !matches!(v, "0" | "false" | "no"),
             "thermal" => c.thermal = !matches!(v, "0" | "false" | "no"),
-            "temp_max" => c.temp_max = v.parse().map_err(|_| alloc::format!("line {}: bad temp_max", n + 1))?,
+            "temp_max" | "temp_target" => c.temp_max = v.parse().map_err(|_| alloc::format!("line {}: bad {k}", n + 1))?,
             "ntp" => {
                 if matches!(v, "off" | "none" | "0" | "false") {
                     c.ntp = crate::sntp::NtpSetting::Off;
@@ -201,6 +206,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 }
                 c.log_part = Some(v.trim().to_string());
             }
+            "debug_port" => c.debug_port = v.parse().map_err(|_| alloc::format!("line {}: debug_port is a port number, 0 turns it off", n + 1))?,
             "fan_ec" => c.fan_ec = parse_fan_ec(v).map_err(|e| alloc::format!("line {}: {e}", n + 1))?,
             "fake_fan" => c.fake_fan = Some(v.parse().map_err(|_| alloc::format!("line {}: bad fake_fan", n + 1))?),
             "fake_temp" => {
