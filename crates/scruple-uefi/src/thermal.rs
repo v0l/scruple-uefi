@@ -51,12 +51,22 @@ pub struct Controller {
     crit_mc: i32,
     total: usize,
     active: usize,
+    enforce: bool,
 }
 
 impl Controller {
     pub fn new(total: usize, max_c: i32, crit_c: i32) -> Self {
         let total = total.max(1);
-        Self { max_mc: max_c * 1000, crit_mc: crit_c.max(max_c) * 1000, total, active: total }
+        Self { max_mc: max_c * 1000, crit_mc: crit_c.max(max_c) * 1000, total, active: total, enforce: true }
+    }
+
+    pub fn monitor_only(mut self) -> Self {
+        self.enforce = false;
+        self
+    }
+
+    pub fn enforcing(&self) -> bool {
+        self.enforce
     }
 
     pub fn active(&self) -> usize {
@@ -68,6 +78,9 @@ impl Controller {
     }
 
     pub fn update(&mut self, reading_mc: Option<i32>) -> usize {
+        if !self.enforce {
+            return self.active;
+        }
         let Some(t) = reading_mc else {
             return self.active;
         };

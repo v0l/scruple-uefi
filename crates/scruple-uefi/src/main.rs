@@ -5,6 +5,7 @@ extern crate alloc;
 
 #[macro_use]
 mod stats;
+mod sysinfo;
 mod clock;
 mod app;
 mod bootlog;
@@ -26,6 +27,7 @@ mod pool;
 mod pxeconf;
 mod redraw;
 mod retry;
+mod machine;
 mod safe;
 mod sensors;
 mod setup;
@@ -259,7 +261,7 @@ fn main() -> Status {
             cfg.dashboard = false;
         }
         if safe::has(&disabled, safe::THERMAL) {
-            cfg.thermal = false;
+            say!("safe mode: the temperature sensor stays off");
         }
     }
     guard::breadcrumb("config loaded");
@@ -355,6 +357,13 @@ fn mine(
         s.active = workers;
         s.status = String::from("selftest");
     });
+    let info = machine::read();
+    say!("machine: {} | {} | {}", info.machine, info.cpu, info.memory);
+    let _ = stats::with(|s| {
+        s.machine = info.machine.clone();
+        s.cpu = info.cpu.clone();
+        s.memory = info.memory.clone();
+    });
     let _ = dash_run::pump(true);
     say!("randomx: ran {} static constructors", randomx_uefi::run_static_constructors());
     let base_flags = randomx_uefi::recommended_flags() & !randomx_uefi::FLAG_JIT;
@@ -369,55 +378,66 @@ fn mine(
     let mut engine = miner::Engine::new(workers, cfg.full_mem, cfg.jit);
     say!("step: starting network");
     guard::breadcrumb("engine created");
-    let sensor = if cfg.thermal && !safe::has(disabled, safe::THERMAL) {
+    let sensor = if !safe::has(disabled, safe::THERMAL) {
         guard::risky(safe::STEP_SENSOR, || match sensors::Sensor::detect() {
             Ok(s) => {
-                say!("thermal: {} reads {:?} mC, limit {} C, stop at {} C", s.name(), s.read_millicelsius(), cfg.temp_max, cfg.temp_crit);
+                if cfg.thermal {
+                    say!("thermal: {} reads {:?} mC, limit {} C, stop at {} C", s.name(), s.read_millicelsius(), cfg.temp_max, cfg.temp_crit);
+                } else {
+                    say!("thermal: {} reads {:?} mC, shown only, the limit is off", s.name(), s.read_millicelsius());
+                }
                 Some(s)
             }
             Err(why) => {
-                say!("thermal: no sensor ({why}), mining without a temperature limit");
+                say!("thermal: no sensor ({why}), mining without a temperature reading");
                 None
             }
         })
-    } else if safe::has(disabled, safe::THERMAL) {
-        say!("thermal: skipped, an earlier boot died while reading the sensor. Delete saved settings to try again");
-        None
     } else {
-        say!("thermal: disabled in config");
+        say!("thermal: skipped, an earlier boot died while reading the sensor. Delete saved settings to try again");
         None
     };
     let mut heat = thermal::Controller::new(workers, cfg.temp_max, cfg.temp_crit);
+    if !cfg.thermal {
+        heat = heat.monitor_only();
+    }
     let fake_t0 = tsc();
     if cfg.fake_temp.is_some() {
         say!("thermal: SIMULATED temperature ramp for testing");
     }
+    let fan_outcome;
     let fan = match cfg.fan_ec {
         _ if cfg.fake_fan.is_some() => {
             say!("fan: SIMULATED speed for testing");
+            fan_outcome = sysinfo::FanOutcome::Simulated;
             None
         }
         Some(_) if safe::has(disabled, safe::FAN) => {
             say!("fan: skipped, an earlier boot died while reading it. Delete saved settings to try again");
+            fan_outcome = sysinfo::FanOutcome::SkippedAfterCrash;
             None
         }
         Some((low, high)) => {
-            guard::risky(safe::STEP_FAN, || match fan::Fan::open(low, high) {
+            let (opened, outcome) = guard::risky(safe::STEP_FAN, || match fan::Fan::open(low, high) {
                 Ok(f) => {
                     say!("fan: embedded controller registers {low:#x}:{high:#x} read {:?} rpm", f.read_rpm());
-                    Some(f)
+                    (Some(f), sysinfo::FanOutcome::Reading { low, high })
                 }
                 Err(why) => {
-                    say!("fan: no reading ({why})");
-                    None
+                    say!("fan: no reading, {}", sysinfo::fan_note(&why));
+                    (None, why)
                 }
-            })
+            });
+            fan_outcome = outcome;
+            opened
         }
         None => {
             say!("fan: reading is off in the settings");
+            fan_outcome = sysinfo::FanOutcome::Off;
             None
         }
     };
+    let _ = stats::with(|s| s.fan_note = sysinfo::fan_note(&fan_outcome));
     let mut fan_rpm: Option<u32> = cfg.fake_fan;
     let mut last_fan = now();
     let mut last_heat = now();

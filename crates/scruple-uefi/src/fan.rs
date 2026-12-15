@@ -56,14 +56,19 @@ pub struct Fan {
 }
 
 impl Fan {
-    pub fn open(low: u8, high: u8) -> Result<Fan, String> {
+    pub fn open(low: u8, high: u8) -> Result<Fan, crate::sysinfo::FanOutcome> {
+        use crate::sysinfo::FanOutcome;
         if unsafe { core::arch::x86_64::__cpuid(1).ecx } & (1 << 31) != 0 {
-            return Err(String::from("running under a hypervisor"));
+            return Err(FanOutcome::Hypervisor);
         }
         let fan = Fan { low, high };
-        match fan.read_rpm() {
+        let (lo, hi) = match (ec_read(low), ec_read(high)) {
+            (Some(l), Some(h)) => (l, h),
+            _ => return Err(FanOutcome::NoReply),
+        };
+        match rpm_from_registers(lo, hi) {
             Some(_) => Ok(fan),
-            None => Err(String::from("the embedded controller gave no plausible reading at those registers")),
+            None => Err(FanOutcome::Implausible { low: lo, high: hi }),
         }
     }
 

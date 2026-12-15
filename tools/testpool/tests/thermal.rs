@@ -41,6 +41,17 @@ fn cool_cpu_keeps_every_thread() {
 }
 
 #[test]
+fn a_monitor_only_controller_never_sheds_threads_whatever_the_reading() {
+    let mut c = Controller::new(16, 85, 95).monitor_only();
+    assert!(!c.enforcing());
+    for mc in [60_000, 90_000, 99_000, 120_000] {
+        assert_eq!(c.update(Some(mc)), 16);
+    }
+    assert_eq!(c.active(), 16);
+    assert!(Controller::new(16, 85, 95).enforcing());
+}
+
+#[test]
 fn hot_cpu_sheds_threads_but_keeps_one() {
     let mut c = Controller::new(16, 85, 95);
     let mut seen = vec![];

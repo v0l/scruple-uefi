@@ -53,6 +53,10 @@ pub struct Snapshot {
     pub full_mem: bool,
     pub jit: bool,
     pub sensor: String,
+    pub machine: String,
+    pub cpu: String,
+    pub memory: String,
+    pub fan_note: String,
     pub shares: Vec<ShareEntry>,
     pub log: Vec<String>,
 }
@@ -87,6 +91,10 @@ impl Snapshot {
             full_mem: s.full_mem,
             jit: s.jit,
             sensor: s.sensor.clone(),
+            machine: s.machine.clone(),
+            cpu: s.cpu.clone(),
+            memory: s.memory.clone(),
+            fan_note: s.fan_note.clone(),
             shares: s.shares.iter().take(SHARE_ROWS).cloned().collect(),
             log: s.last_log(LOG_ROWS).into_iter().map(String::from).collect(),
         }
@@ -160,6 +168,10 @@ impl MinerScreen {
         t.label(&format!("{}  as {}  {}", s.pool, s.worker, short_address(&s.address)))
             .role(Role::Hint)
             .wrap_lines(1);
+        let machine = crate::sysinfo::summary_line(&s.machine, &s.cpu, &s.memory);
+        if !machine.is_empty() {
+            t.label(&machine).role(Role::Hint).dim().wrap_lines(1);
+        }
 
         t.row().gap(Space::Sm).align(Align::Stretch);
         Self::stat(t, "Hashrate", &rate_text(s.hps), &format!("best {}", rate_text(s.best)));
@@ -172,7 +184,7 @@ impl MinerScreen {
         let temp = s.temp_c.map_or("n/a".to_string(), |c| format!("{c:.0} C"));
         Self::stat(t, "Temperature", &temp, if s.sensor.is_empty() { "no sensor" } else { &s.sensor });
         let fan = s.fan_rpm.map_or("n/a".to_string(), |r| format!("{r} rpm"));
-        Self::stat(t, "Fan", &fan, "");
+        Self::stat(t, "Fan", &fan, &s.fan_note);
         Self::stat(
             t,
             "Threads",
