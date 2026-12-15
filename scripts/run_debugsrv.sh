@@ -23,6 +23,9 @@ curl -s -m 20 http://127.0.0.1:18080/acpi | head -12
 curl -s -m 30 -o "$OUT/DSDT.aml" -w "%{http_code} %{size_download} bytes DSDT\n" http://127.0.0.1:18080/acpi/DSDT.aml
 head -c 4 "$OUT/DSDT.aml"; echo
 curl -s -m 10 -o /dev/null -w "%{http_code} missing table\n" http://127.0.0.1:18080/acpi/ZZZZ.aml
+echo "== superio"
+curl -s -m 20 http://127.0.0.1:18080/superio | head -3
+log | grep -E "superio:" | head -3
 echo "== screen"
 curl -s -m 30 -o "$OUT/screen.bmp" -w "%{http_code} %{size_download} bytes\n" http://127.0.0.1:18080/screen.bmp
 curl -s -m 30 -o "$OUT/half.bmp" -w "%{http_code} %{size_download} bytes scale=2\n" "http://127.0.0.1:18080/screen.bmp?scale=2"

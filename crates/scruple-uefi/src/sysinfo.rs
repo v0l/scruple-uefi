@@ -160,6 +160,10 @@ pub fn summary_line(machine: &str, cpu: &str, memory: &str) -> String {
     out
 }
 
+pub fn fan_present(outcome: &FanOutcome) -> bool {
+    matches!(outcome, FanOutcome::Reading { .. } | FanOutcome::Simulated)
+}
+
 pub fn fan_note(outcome: &FanOutcome) -> String {
     match outcome {
         FanOutcome::Reading { low, high } => format!("EC {low:#04x}:{high:#04x}"),

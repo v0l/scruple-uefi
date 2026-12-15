@@ -8,6 +8,7 @@ pub const STEP_FAN: &str = "reading the fan";
 pub const STEP_CORES: &str = "starting the other cores";
 pub const STEP_NET: &str = "opening the network card";
 pub const STEP_CLOCK: &str = "timing the processor";
+pub const STEP_SUPERIO: &str = "probing the Super I/O chip";
 
 pub const BLT: &str = "blt";
 pub const SETUP: &str = "setup";
@@ -15,6 +16,7 @@ pub const DASHBOARD: &str = "dashboard";
 pub const THERMAL: &str = "thermal";
 pub const FAN: &str = "fan";
 pub const CORES: &str = "cores";
+pub const SUPERIO: &str = "superio";
 
 const PCI_STEP_PREFIX: &str = "connecting pci ";
 const PCI_SKIP_PREFIX: &str = "skip-pci-";
@@ -66,6 +68,7 @@ pub fn merge(existing: &str, previous_state: Option<&str>) -> String {
         Some(STEP_SENSOR) => add(existing, THERMAL),
         Some(STEP_FAN) => add(existing, FAN),
         Some(STEP_CORES) => add(existing, CORES),
+        Some(STEP_SUPERIO) => add(existing, SUPERIO),
         Some(s) if s.starts_with(PCI_STEP_PREFIX) => add(existing, &pci_skip_feature(&s[PCI_STEP_PREFIX.len()..])),
         _ => String::from(existing),
     }

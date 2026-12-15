@@ -32,6 +32,13 @@ fn a_crash_in_the_sensor_or_the_fan_disables_only_that_feature() {
 }
 
 #[test]
+fn a_crash_probing_the_super_io_chip_skips_the_probe_next_boot() {
+    assert_eq!(after("", STEP_SUPERIO), "superio");
+    assert_eq!(after("fan", STEP_SUPERIO), "fan,superio");
+    assert!(has("superio", SUPERIO));
+}
+
+#[test]
 fn a_crash_starting_the_other_cores_leaves_the_boot_processor_mining() {
     assert_eq!(after("", STEP_CORES), "cores");
 }

@@ -57,6 +57,7 @@ pub struct Snapshot {
     pub cpu: String,
     pub memory: String,
     pub fan_note: String,
+    pub fan_present: bool,
     pub shares: Vec<ShareEntry>,
     pub log: Vec<String>,
 }
@@ -95,6 +96,7 @@ impl Snapshot {
             cpu: s.cpu.clone(),
             memory: s.memory.clone(),
             fan_note: s.fan_note.clone(),
+            fan_present: s.fan_present,
             shares: s.shares.iter().take(SHARE_ROWS).cloned().collect(),
             log: s.last_log(LOG_ROWS).into_iter().map(String::from).collect(),
         }
@@ -170,7 +172,7 @@ impl MinerScreen {
             .wrap_lines(1);
         let machine = crate::sysinfo::summary_line(&s.machine, &s.cpu, &s.memory);
         if !machine.is_empty() {
-            t.label(&machine).role(Role::Hint).dim().wrap_lines(1);
+            t.label(&machine).role(Role::Hint).dim().wrap_lines(2);
         }
 
         t.row().gap(Space::Sm).align(Align::Stretch);
@@ -183,8 +185,10 @@ impl MinerScreen {
         );
         let temp = s.temp_c.map_or("n/a".to_string(), |c| format!("{c:.0} C"));
         Self::stat(t, "Temperature", &temp, if s.sensor.is_empty() { "no sensor" } else { &s.sensor });
-        let fan = s.fan_rpm.map_or("n/a".to_string(), |r| format!("{r} rpm"));
-        Self::stat(t, "Fan", &fan, &s.fan_note);
+        if s.fan_present {
+            let fan = s.fan_rpm.map_or("n/a".to_string(), |r| format!("{r} rpm"));
+            Self::stat(t, "Fan", &fan, &s.fan_note);
+        }
         Self::stat(
             t,
             "Threads",
@@ -195,7 +199,11 @@ impl MinerScreen {
 
         let chart_h = (self.height_dp * 0.26).max(100.0);
         t.row().gap(Space::Sm).align(Align::Stretch);
-        for (title, flex) in [("Hashrate (H/s), last 30 minutes", 2.0), ("Temperature (C)", 1.0), ("Fan (rpm)", 1.0)] {
+        let mut titles = alloc::vec![("Hashrate (H/s), last 30 minutes", 2.0), ("Temperature (C)", 1.0)];
+        if s.fan_present {
+            titles.push(("Fan (rpm)", 1.0));
+        }
+        for (title, flex) in titles {
             t.col().align(Align::Stretch).flex(flex);
             t.label(title).role(Role::Hint).wrap_lines(1);
             t.end();
@@ -204,7 +212,9 @@ impl MinerScreen {
         t.row().gap(Space::Sm).align(Align::Stretch);
         t.custom(HASH_CHART, 0.0, chart_h).flex(2.0);
         t.custom(TEMP_CHART, 0.0, chart_h).flex(1.0);
-        t.custom(FAN_CHART, 0.0, chart_h).flex(1.0);
+        if s.fan_present {
+            t.custom(FAN_CHART, 0.0, chart_h).flex(1.0);
+        }
         t.end();
 
         t.row().gap(Space::Sm).align(Align::Stretch).flex(1.0);
@@ -254,6 +264,9 @@ impl MinerScreen {
             (TEMP_CHART, &self.snapshot.temp),
             (FAN_CHART, &self.snapshot.fan),
         ] {
+            if id == FAN_CHART && !self.snapshot.fan_present {
+                continue;
+            }
             let area = self.ui.responses.get(id).rect;
             if area.w > 8.0 && area.h > 8.0 && !values.is_empty() {
                 let data = ChartData::new(values, &none);

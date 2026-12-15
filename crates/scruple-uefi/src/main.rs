@@ -5,6 +5,8 @@ extern crate alloc;
 
 #[macro_use]
 mod stats;
+mod superio;
+mod superio_io;
 mod sysinfo;
 mod clock;
 mod app;
@@ -411,6 +413,14 @@ fn mine(
     if cfg.fake_temp.is_some() {
         say!("thermal: SIMULATED temperature ramp for testing");
     }
+    if safe::has(disabled, safe::SUPERIO) {
+        say!("superio: skipped, an earlier boot died while probing it. Delete saved settings to try again");
+    } else {
+        let lines = guard::risky(safe::STEP_SUPERIO, superio_io::probe_lines);
+        for l in lines {
+            say!("superio: {l}");
+        }
+    }
     let fan_outcome;
     let fan = match cfg.fan_ec {
         _ if cfg.fake_fan.is_some() => {
@@ -443,7 +453,10 @@ fn mine(
             None
         }
     };
-    let _ = stats::with(|s| s.fan_note = sysinfo::fan_note(&fan_outcome));
+    let _ = stats::with(|s| {
+        s.fan_note = sysinfo::fan_note(&fan_outcome);
+        s.fan_present = sysinfo::fan_present(&fan_outcome);
+    });
     let mut fan_rpm: Option<u32> = cfg.fake_fan;
     let mut last_fan = now();
     let mut last_heat = now();
