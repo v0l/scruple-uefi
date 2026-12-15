@@ -8,7 +8,7 @@ use uefi::{boot, cstr16, guid, println, Status};
 
 const VENDOR: VariableVendor = VariableVendor(guid!("5c0f0000-6d69-6e65-7273-637275706c65"));
 const WATCHDOG_CODE: u64 = 0x5C0F_0001;
-const PANIC_READ_SECS: u64 = 10;
+const PANIC_READ_SECS: u64 = 120;
 
 static WATCHDOG_SECS: AtomicU64 = AtomicU64::new(0);
 
@@ -111,7 +111,7 @@ pub fn mark_crash_test_fired() {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    println!("[PANIC]: {info}");
+    crate::dash_run::show_failure(&alloc::format!("panic: {info}"));
     let mut summary = String::from("panic:");
     if let Some(loc) = info.location() {
         summary.push_str(loc.file());

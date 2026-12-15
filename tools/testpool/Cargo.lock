@@ -465,7 +465,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_core"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#7e415c6e33b54505e0a7723ff1396e0a8bb64cbe"
+source = "git+https://github.com/v0l/glass_bench?branch=main#f0f073d6e8e0dd1fbb24040e4a803446bb8ce3d2"
 dependencies = [
  "libm",
  "unicode-segmentation",

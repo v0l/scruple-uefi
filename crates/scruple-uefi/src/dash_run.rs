@@ -4,7 +4,11 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 
 use glass_bench_uefi::firmware::{Display, Options, start};
 use glass_bench_uefi::plan::Wanted;
-use glass_bench_uefi::run::Step;
+use glass_bench_uefi::run::{Screen, Step};
+use glass_bench_core::Rect;
+use glass_bench_core::input::Event;
+use glass_bench_paint::{Color, Painter, TextStyle};
+use glass_bench_soft::Soft;
 use uefi::system;
 
 use crate::app::{Action, AppScreen};
@@ -162,6 +166,55 @@ pub fn pump(force: bool) -> Action {
 pub fn settings_open() -> bool {
     let p = INSTANCE.load(Ordering::Acquire);
     !p.is_null() && unsafe { (*p).screen.mode() == crate::app::Mode::Settings }
+}
+
+struct FailureScreen {
+    text: String,
+    size: (f32, f32),
+}
+
+impl Screen for FailureScreen {
+    fn frame(&mut self, _events: &[Event], _dt: f32, _soft: &mut Soft) -> Painter {
+        let (w, h) = self.size;
+        let mut p = Painter::new(w, h);
+        p.fill(Rect::new(0.0, 0.0, w, h), 0.0, Color::BLACK);
+        let white = Color::WHITE;
+        let mut title = TextStyle::new(28.0, 700, white);
+        title.max_width = Some(w - 48.0);
+        p.text(24.0, 24.0, "scruple-uefi stopped", title);
+        let mut body = TextStyle::new(18.0, 400, white);
+        body.max_width = Some(w - 48.0);
+        p.text(24.0, 80.0, &self.text, body);
+        p
+    }
+    fn in_field(&self) -> bool {
+        false
+    }
+    fn set_cursor(&mut self, _cursor: Option<(f32, f32)>) {}
+    fn finished(&self) -> bool {
+        false
+    }
+    fn request_finish(&mut self) {}
+    fn notes(&mut self, _log: &mut dyn glass_bench_uefi::seam::LogSink) {}
+    fn heartbeat(&self) -> String {
+        String::new()
+    }
+}
+
+pub fn show_failure(text: &str) {
+    system::with_stdout(|o| {
+        let _ = o.clear();
+        let _ = o.enable_cursor(false);
+    });
+    uefi::println!("scruple-uefi stopped");
+    uefi::println!("{text}");
+    let p = INSTANCE.load(Ordering::Acquire);
+    if !p.is_null() {
+        let d = unsafe { &mut *p };
+        d.open = false;
+        let mut screen = FailureScreen { text: String::from(text), size: (d.display.w as f32, d.display.h as f32) };
+        d.display.step(&mut screen);
+    }
 }
 
 pub fn to_console() {
