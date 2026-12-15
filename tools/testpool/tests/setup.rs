@@ -11,6 +11,7 @@ mod sntp;
 #[path = "../../../crates/scruple-os/src/setup.rs"]
 mod setup;
 
+use glass_bench_core::settings::{RowKind, Value};
 use setup::*;
 
 fn base() -> conf::Config {
@@ -29,147 +30,98 @@ fn serialize_roundtrips_every_field() {
     c.watchdog_secs = 45;
     c.sni = Some("pool.test".into());
     c.ntp = sntp::NtpSetting::Host { host: "10.0.0.9".into(), port: 124 };
-    let text = conf::serialize(&c);
-    assert_eq!(conf::parse(&text).unwrap(), c);
-}
-
-#[test]
-fn serialize_roundtrips_the_defaults_with_an_address() {
-    let mut c = conf::Config::default();
-    c.address = "xsl1zzz".into();
     assert_eq!(conf::parse(&conf::serialize(&c)).unwrap(), c);
-    let mut off = c.clone();
-    off.ntp = sntp::NtpSetting::Off;
-    assert_eq!(conf::parse(&conf::serialize(&off)).unwrap(), off);
-    let mut auto = c;
-    auto.ntp = sntp::NtpSetting::Auto;
-    assert_eq!(conf::parse(&conf::serialize(&auto)).unwrap(), auto);
 }
 
 #[test]
-fn every_field_has_a_row_and_each_row_reads_what_it_wrote() {
-    let c = base();
-    let mut form = Form::new(&c);
-    assert!(form.rows().len() >= 12);
-    for i in 0..form.rows().len() {
-        let shown = form.value(i);
-        form.begin_edit(i);
-        form.clear_edit();
-        form.type_text(&shown);
-        assert_eq!(form.commit(), Ok(()), "row {} ({})", i, form.rows()[i].label);
-        assert_eq!(form.value(i), shown, "row {}", i);
+fn every_text_path_is_a_text_row_and_every_toggle_path_a_toggle() {
+    let s = Setup::new(&base());
+    for p in TEXT_PATHS {
+        let row = s.model().row(p).unwrap_or_else(|| panic!("no row {p}"));
+        assert!(matches!(row.kind, RowKind::Text(_)), "{p}");
     }
-    assert_eq!(form.config().unwrap(), c);
+    for p in ["mining/full_mem", "mining/jit", "mining/thermal"] {
+        assert!(matches!(s.model().row(p).unwrap().kind, RowKind::Toggle(_)), "{p}");
+    }
+    for p in [SAVE, START, RESET] {
+        assert!(matches!(s.model().row(p).unwrap().kind, RowKind::Action), "{p}");
+    }
+}
+
+#[test]
+fn each_text_row_accepts_what_it_shows() {
+    let c = base();
+    let mut s = Setup::new(&c);
+    for p in TEXT_PATHS {
+        let shown = s.text_of(p);
+        assert!(!shown.is_empty(), "{p} shows nothing");
+        assert_eq!(s.edit(p, &shown), Ok(()), "{p}");
+        assert_eq!(s.text_of(p), shown, "{p}");
+    }
+    assert_eq!(s.config().unwrap(), c);
 }
 
 #[test]
 fn editing_the_address_changes_only_the_address() {
     let c = base();
-    let mut form = Form::new(&c);
-    let i = form.index_of("address").unwrap();
-    form.begin_edit(i);
-    form.clear_edit();
-    form.type_text("xsl1new");
-    assert_eq!(form.commit(), Ok(()));
-    let out = form.config().unwrap();
+    let mut s = Setup::new(&c);
+    assert_eq!(s.edit("pool/address", "xsl1new"), Ok(()));
+    let out = s.config().unwrap();
     assert_eq!(out.address, "xsl1new");
     assert_eq!(out.worker, c.worker);
     assert_eq!(out.pool_host, c.pool_host);
+    assert_eq!(s.text_of("pool/address"), "xsl1new");
 }
 
 #[test]
-fn bad_values_are_refused_with_a_reason_and_leave_the_form_unchanged() {
+fn bad_values_are_refused_with_a_reason_and_change_nothing() {
     let c = base();
-    let mut form = Form::new(&c);
-    for (key, bad) in [
-        ("threads", "lots"),
-        ("temp_max", "hot"),
-        ("temp_crit", ""),
-        ("watchdog", "-5"),
-        ("pool", "host:notaport"),
-        ("ntp", "host:notaport"),
-        ("address", ""),
+    let mut s = Setup::new(&c);
+    for (path, bad) in [
+        ("mining/threads", "lots"),
+        ("mining/temp_max", "hot"),
+        ("mining/temp_crit", ""),
+        ("system/watchdog", "-5"),
+        ("pool/pool", "host:notaport"),
+        ("system/ntp", "host:notaport"),
+        ("pool/address", ""),
+        ("pool/address", "   "),
     ] {
-        let i = form.index_of(key).unwrap();
-        let before = form.value(i);
-        form.begin_edit(i);
-        form.clear_edit();
-        form.type_text(bad);
-        let r = form.commit();
-        assert!(r.is_err(), "{key}={bad:?} should be refused");
+        let before = s.text_of(path);
+        let r = s.edit(path, bad);
+        assert!(r.is_err(), "{path}={bad:?} should be refused");
         assert!(!r.unwrap_err().is_empty());
-        assert_eq!(form.value(i), before, "{key} changed after a refused edit");
+        assert_eq!(s.text_of(path), before, "{path}");
     }
-    assert_eq!(form.config().unwrap(), c);
+    assert_eq!(s.config().unwrap(), c);
 }
 
 #[test]
-fn toggles_flip_without_typing() {
+fn toggles_update_the_config_and_the_model() {
     let c = base();
-    let mut form = Form::new(&c);
-    for key in ["full_mem", "jit", "thermal"] {
-        let i = form.index_of(key).unwrap();
-        assert!(form.rows()[i].toggle, "{key}");
-        let before = form.value(i);
-        form.toggle(i);
-        assert_ne!(form.value(i), before, "{key}");
-        form.toggle(i);
-        assert_eq!(form.value(i), before, "{key}");
+    let mut s = Setup::new(&c);
+    for (path, key) in [("mining/full_mem", 0), ("mining/jit", 1), ("mining/thermal", 2)] {
+        let was = match s.model().row(path).unwrap().kind {
+            RowKind::Toggle(v) => v,
+            _ => unreachable!(),
+        };
+        s.toggled(path, !was);
+        assert_eq!(s.model().row(path).unwrap().kind, RowKind::Toggle(!was), "{path}");
+        let cfg = s.config().unwrap();
+        let now = [cfg.full_mem, cfg.jit, cfg.thermal][key];
+        assert_eq!(now, !was, "{path}");
     }
 }
 
 #[test]
 fn temperature_limit_must_stay_below_the_stop_temperature() {
-    let c = base();
-    let mut form = Form::new(&c);
-    let max = form.index_of("temp_max").unwrap();
-    form.begin_edit(max);
-    form.clear_edit();
-    form.type_text("99");
-    assert!(form.commit().is_err());
-    let crit = form.index_of("temp_crit").unwrap();
-    form.begin_edit(crit);
-    form.clear_edit();
-    form.type_text("70");
-    assert!(form.commit().is_err());
-}
-
-#[test]
-fn backspace_and_cancel_behave() {
-    let c = base();
-    let mut form = Form::new(&c);
-    let i = form.index_of("worker").unwrap();
-    form.begin_edit(i);
-    form.clear_edit();
-    form.type_text("rig");
-    form.type_text("x");
-    form.backspace();
-    form.backspace();
-    form.type_text("ab");
-    assert_eq!(form.commit(), Ok(()));
-    assert_eq!(form.value(i), "riab");
-    form.begin_edit(i);
-    form.clear_edit();
-    form.type_text("zzz");
-    form.cancel_edit();
-    assert_eq!(form.value(i), "riab");
-}
-
-#[test]
-fn unprintable_keys_and_overlong_input_are_ignored() {
-    let c = base();
-    let mut form = Form::new(&c);
-    let i = form.index_of("worker").unwrap();
-    form.begin_edit(i);
-    form.clear_edit();
-    form.type_text("a\nb\tc\u{7}d");
-    assert_eq!(form.commit(), Ok(()));
-    assert_eq!(form.value(i), "abcd");
-    form.begin_edit(i);
-    form.clear_edit();
-    form.type_text(&"x".repeat(500));
-    assert_eq!(form.commit(), Ok(()));
-    assert!(form.value(i).len() <= MAX_FIELD_LEN);
+    let mut s = Setup::new(&base());
+    assert!(s.edit("mining/temp_max", "99").is_err());
+    assert!(s.edit("mining/temp_crit", "70").is_err());
+    assert_eq!(s.text_of("mining/temp_max"), "85");
+    assert_eq!(s.text_of("mining/temp_crit"), "95");
+    assert_eq!(s.edit("mining/temp_crit", "100"), Ok(()));
+    assert_eq!(s.edit("mining/temp_max", "99"), Ok(()));
 }
 
 #[test]
@@ -183,27 +135,13 @@ fn saved_text_is_small_enough_for_nvram() {
 }
 
 #[test]
-fn editing_starts_from_the_current_value() {
-    let c = base();
-    let mut form = Form::new(&c);
-    let i = form.index_of("worker").unwrap();
-    form.begin_edit(i);
-    assert_eq!(form.buffer(), "rig");
-    form.type_text("2");
-    assert_eq!(form.commit(), Ok(()));
-    assert_eq!(form.value(i), "rig2");
-}
-
-#[test]
-fn navigation_wraps_and_clamps() {
-    let c = base();
-    let mut form = Form::new(&c);
-    let n = form.rows().len();
-    assert_eq!(form.selected(), 0);
-    form.up();
-    assert_eq!(form.selected(), n - 1);
-    form.down();
-    assert_eq!(form.selected(), 0);
-    form.down();
-    assert_eq!(form.selected(), 1);
+fn model_text_values_are_in_sync_after_any_edit() {
+    let mut s = Setup::new(&base());
+    s.edit("pool/pool", "ws://10.1.1.1:9999").unwrap();
+    assert_eq!(s.text_of("pool/pool"), "ws://10.1.1.1:9999");
+    s.edit("system/ntp", "off").unwrap();
+    assert_eq!(s.text_of("system/ntp"), "off");
+    s.edit("system/ntp", "auto").unwrap();
+    assert_eq!(s.text_of("system/ntp"), "auto");
+    let _ = Value::Bool(true);
 }

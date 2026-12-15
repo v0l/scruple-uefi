@@ -5,6 +5,7 @@ extern crate alloc;
 
 mod clock;
 mod conf;
+mod glass_setup;
 mod guard;
 mod link;
 mod miner;
@@ -14,9 +15,9 @@ mod pool;
 mod retry;
 mod sensors;
 mod setup;
+mod setup_ui;
 mod sntp;
 mod store;
-mod tui;
 mod thermal;
 mod tls;
 mod worker;
@@ -81,15 +82,15 @@ fn load_config() -> conf::Config {
         }
         None => file.clone(),
     };
-    if file.setup_wait_secs > 0 && tui::prompt_for_setup(file.setup_wait_secs) {
+    if file.setup_wait_secs > 0 && setup_ui::prompt_for_setup(file.setup_wait_secs) {
         let start = if cfg.address.is_empty() { file.clone() } else { cfg.clone() };
-        match tui::run(&start) {
-            tui::Outcome::Save(c) => {
+        match setup_ui::run(&start) {
+            setup_ui::Done::Save(c) => {
                 println!("config: saved to NVRAM");
                 cfg = c;
             }
-            tui::Outcome::StartAsIs => println!("config: starting without saving"),
-            tui::Outcome::Reset => match store::reset() {
+            setup_ui::Done::Start | setup_ui::Done::NoScreen => println!("config: starting without saving"),
+            setup_ui::Done::Reset => match store::reset() {
                 Ok(()) => {
                     println!("config: saved settings deleted, using scruple.conf");
                     cfg = file;

@@ -36,6 +36,7 @@ pub struct Config {
     pub ntp: crate::sntp::NtpSetting,
     pub crash_test: Option<CrashTest>,
     pub setup_wait_secs: u64,
+    pub setup_mode: Option<(usize, usize)>,
     pub stop_after: u64,
 }
 
@@ -60,6 +61,7 @@ impl Default for Config {
             ntp: crate::sntp::NtpSetting::Auto,
             crash_test: None,
             setup_wait_secs: 4,
+            setup_mode: None,
             stop_after: 0,
         }
     }
@@ -162,6 +164,13 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 }
             }
             "temp_crit" => c.temp_crit = v.parse().map_err(|_| alloc::format!("line {}: bad temp_crit", n + 1))?,
+            "setup_mode" => {
+                let (w, h) = v.split_once('x').ok_or_else(|| alloc::format!("line {}: setup_mode is WIDTHxHEIGHT", n + 1))?;
+                match (w.trim().parse::<usize>(), h.trim().parse::<usize>()) {
+                    (Ok(w), Ok(h)) if w > 0 && h > 0 => c.setup_mode = Some((w, h)),
+                    _ => return Err(alloc::format!("line {}: setup_mode is WIDTHxHEIGHT", n + 1)),
+                }
+            }
             "setup_wait" => c.setup_wait_secs = v.parse().map_err(|_| alloc::format!("line {}: bad setup_wait seconds", n + 1))?,
             "stop_after" => c.stop_after = v.parse().map_err(|_| alloc::format!("line {}: bad stop_after", n + 1))?,
             other => return Err(alloc::format!("line {}: unknown key {other}", n + 1)),

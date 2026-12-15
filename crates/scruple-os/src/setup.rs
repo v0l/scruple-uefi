@@ -1,173 +1,132 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use glass_bench_core::settings::{Category, Row, RowKind, Section, SettingsModel, Value};
+
 use crate::conf::{self, Config};
 use crate::sntp::NtpSetting;
 
 pub const MAX_FIELD_LEN: usize = 128;
 pub const MAX_SAVED_BYTES: usize = 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Row {
-    pub key: &'static str,
-    pub label: &'static str,
-    pub toggle: bool,
-}
+pub const SAVE: &str = "actions/save";
+pub const RESET: &str = "actions/reset";
+pub const START: &str = "actions/start";
 
-const ROWS: &[Row] = &[
-    Row { key: "pool", label: "Pool (ws:// or wss://host:port)", toggle: false },
-    Row { key: "path", label: "WebSocket path", toggle: false },
-    Row { key: "address", label: "Payout address", toggle: false },
-    Row { key: "worker", label: "Worker name", toggle: false },
-    Row { key: "threads", label: "Threads (0 = all cores)", toggle: false },
-    Row { key: "full_mem", label: "Full memory mode (2 GB)", toggle: true },
-    Row { key: "jit", label: "RandomX JIT", toggle: true },
-    Row { key: "thermal", label: "Temperature limit", toggle: true },
-    Row { key: "temp_max", label: "Throttle above (C)", toggle: false },
-    Row { key: "temp_crit", label: "Stop above (C)", toggle: false },
-    Row { key: "ntp", label: "NTP (auto, off, or host[:port])", toggle: false },
-    Row { key: "watchdog", label: "Watchdog seconds (0 = off)", toggle: false },
-];
+const POOL: &str = "pool/pool";
+const PATH: &str = "pool/path";
+const ADDRESS: &str = "pool/address";
+const WORKER: &str = "pool/worker";
+const THREADS: &str = "mining/threads";
+const FULL_MEM: &str = "mining/full_mem";
+const JIT: &str = "mining/jit";
+const THERMAL: &str = "mining/thermal";
+const TEMP_MAX: &str = "mining/temp_max";
+const TEMP_CRIT: &str = "mining/temp_crit";
+const NTP: &str = "system/ntp";
+const WATCHDOG: &str = "system/watchdog";
 
-pub struct Form {
+pub const TEXT_PATHS: [&str; 8] = [POOL, PATH, ADDRESS, WORKER, THREADS, TEMP_MAX, TEMP_CRIT, WATCHDOG];
+
+pub struct Setup {
     base: Config,
-    selected: usize,
-    editing: Option<usize>,
-    buffer: String,
+    model: SettingsModel,
 }
 
-fn truthy(on: bool) -> &'static str {
-    if on {
-        "on"
-    } else {
-        "off"
-    }
+fn on(b: bool) -> Value {
+    Value::Bool(b)
 }
 
-fn clean(c: char) -> bool {
-    !c.is_control() && c != '\u{7f}'
+fn pool_text(c: &Config) -> String {
+    alloc::format!("{}{}:{}", if c.tls { "wss://" } else { "ws://" }, c.pool_host, c.pool_port)
 }
 
-impl Form {
-    pub fn new(config: &Config) -> Self {
-        Self { base: config.clone(), selected: 0, editing: None, buffer: String::new() }
-    }
-
-    pub fn rows(&self) -> &'static [Row] {
-        ROWS
-    }
-
-    pub fn index_of(&self, key: &str) -> Option<usize> {
-        ROWS.iter().position(|r| r.key == key)
-    }
-
-    pub fn selected(&self) -> usize {
-        self.selected
-    }
-
-    pub fn editing(&self) -> Option<usize> {
-        self.editing
-    }
-
-    pub fn buffer(&self) -> &str {
-        &self.buffer
-    }
-
-    pub fn up(&mut self) {
-        self.selected = if self.selected == 0 { ROWS.len() - 1 } else { self.selected - 1 };
-    }
-
-    pub fn down(&mut self) {
-        self.selected = (self.selected + 1) % ROWS.len();
-    }
-
-    pub fn value(&self, i: usize) -> String {
-        let c = &self.base;
-        match ROWS[i].key {
-            "pool" => alloc::format!("{}{}:{}", if c.tls { "wss://" } else { "ws://" }, c.pool_host, c.pool_port),
-            "path" => c.ws_path.clone(),
-            "address" => c.address.clone(),
-            "worker" => c.worker.clone(),
-            "threads" => c.threads.to_string(),
-            "full_mem" => truthy(c.full_mem).to_string(),
-            "jit" => truthy(c.jit).to_string(),
-            "thermal" => truthy(c.thermal).to_string(),
-            "temp_max" => c.temp_max.to_string(),
-            "temp_crit" => c.temp_crit.to_string(),
-            "ntp" => match &c.ntp {
-                NtpSetting::Auto => "auto".to_string(),
-                NtpSetting::Off => "off".to_string(),
-                NtpSetting::Host { host, port } => alloc::format!("{host}:{port}"),
-            },
-            "watchdog" => c.watchdog_secs.to_string(),
-            _ => String::new(),
-        }
-    }
-
-    pub fn begin_edit(&mut self, i: usize) {
-        self.selected = i;
-        self.editing = Some(i);
-        self.buffer = self.value(i);
-    }
-
-    pub fn clear_edit(&mut self) {
-        self.buffer.clear();
-    }
-
-    pub fn type_text(&mut self, text: &str) {
-        for ch in text.chars() {
-            if clean(ch) && self.buffer.len() + ch.len_utf8() <= MAX_FIELD_LEN {
-                self.buffer.push(ch);
-            }
-        }
-    }
-
-    pub fn backspace(&mut self) {
-        self.buffer.pop();
-    }
-
-    pub fn cancel_edit(&mut self) {
-        self.editing = None;
-        self.buffer.clear();
-    }
-
-    pub fn toggle(&mut self, i: usize) {
-        match ROWS[i].key {
-            "full_mem" => self.base.full_mem = !self.base.full_mem,
-            "jit" => self.base.jit = !self.base.jit,
-            "thermal" => self.base.thermal = !self.base.thermal,
-            _ => {}
-        }
-    }
-
-    pub fn commit(&mut self) -> Result<(), String> {
-        let Some(i) = self.editing else {
-            return Ok(());
-        };
-        let mut candidate = self.base.clone();
-        apply(&mut candidate, ROWS[i].key, self.buffer.trim())?;
-        if candidate.temp_max >= candidate.temp_crit {
-            return Err("throttle temperature must be below the stop temperature".to_string());
-        }
-        self.base = candidate;
-        self.editing = None;
-        self.buffer.clear();
-        Ok(())
-    }
-
-    pub fn config(&self) -> Result<Config, String> {
-        let text = conf::serialize(&self.base);
-        conf::parse(&text)
+fn ntp_text(c: &Config) -> String {
+    match &c.ntp {
+        NtpSetting::Auto => "auto".to_string(),
+        NtpSetting::Off => "off".to_string(),
+        NtpSetting::Host { host, port } => alloc::format!("{host}:{port}"),
     }
 }
 
-fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
-    let mut text = String::new();
-    text.push_str("address=placeholder\n");
-    text.push_str(&alloc::format!("{key}={value}\n"));
-    if value.is_empty() && !matches!(key, "sni") {
+fn text_row(id: &str, label: &str, value: String) -> Row {
+    Row::text(id, label, &value)
+}
+
+fn build_model(c: &Config) -> SettingsModel {
+    SettingsModel::new(alloc::vec![
+        Category::sections(
+            "pool",
+            "Pool",
+            alloc::vec![Section::new(
+                "Connection",
+                alloc::vec![
+                    text_row("pool", "Pool", pool_text(c)),
+                    text_row("path", "WebSocket path", c.ws_path.clone()),
+                    text_row("address", "Payout address", c.address.clone()),
+                    text_row("worker", "Worker name", c.worker.clone()),
+                ],
+            )],
+        )
+        .icon("pool")
+        .summary("Where shares go"),
+        Category::sections(
+            "mining",
+            "Mining",
+            alloc::vec![
+                Section::new(
+                    "Performance",
+                    alloc::vec![
+                        text_row("threads", "Threads (0 is every core)", c.threads.to_string()),
+                        Row::toggle("full_mem", "Full memory mode (2 GB)", c.full_mem),
+                        Row::toggle("jit", "RandomX JIT", c.jit),
+                    ],
+                ),
+                Section::new(
+                    "Heat",
+                    alloc::vec![
+                        Row::toggle("thermal", "Temperature limit", c.thermal),
+                        text_row("temp_max", "Throttle above (C)", c.temp_max.to_string()),
+                        text_row("temp_crit", "Stop above (C)", c.temp_crit.to_string()),
+                    ],
+                ),
+            ],
+        )
+        .icon("mining")
+        .summary("Speed and temperature"),
+        Category::sections(
+            "system",
+            "System",
+            alloc::vec![Section::new(
+                "Clock and safety",
+                alloc::vec![
+                    text_row("ntp", "NTP (auto, off or host[:port])", ntp_text(c)),
+                    text_row("watchdog", "Watchdog seconds (0 is off)", c.watchdog_secs.to_string()),
+                ],
+            )],
+        )
+        .icon("system")
+        .summary("Time and watchdog"),
+        Category::new(
+            "actions",
+            "Save and start",
+            alloc::vec![
+                Row::action("save", "Save and start mining").value("Save"),
+                Row::action("start", "Start without saving").value("Start"),
+                Row::action("reset", "Delete saved settings").value("Reset"),
+            ],
+        )
+        .icon("actions")
+        .summary("Finish here"),
+    ])
+}
+
+fn apply_text(c: &mut Config, path: &str, value: &str) -> Result<(), String> {
+    let key = path.rsplit('/').next().unwrap_or(path);
+    if value.trim().is_empty() {
         return Err(alloc::format!("{key} cannot be empty"));
     }
+    let text = alloc::format!("address=placeholder\n{key}={}\n", value.trim());
     let parsed = conf::parse(&text)?;
     match key {
         "pool" => {
@@ -183,12 +142,73 @@ fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
         "temp_crit" => c.temp_crit = parsed.temp_crit,
         "ntp" => c.ntp = parsed.ntp,
         "watchdog" => c.watchdog_secs = parsed.watchdog_secs,
-        _ => {}
+        _ => return Err(alloc::format!("{key} is not editable")),
+    }
+    if c.temp_max >= c.temp_crit {
+        return Err("throttle temperature must be below the stop temperature".to_string());
     }
     Ok(())
 }
 
-pub fn rows_missing_from(c: &Config) -> Vec<&'static str> {
-    let form = Form::new(c);
-    ROWS.iter().filter(|r| form.index_of(r.key).is_none()).map(|r| r.key).collect()
+impl Setup {
+    pub fn new(config: &Config) -> Self {
+        Self { base: config.clone(), model: build_model(config) }
+    }
+
+    pub fn model(&self) -> &SettingsModel {
+        &self.model
+    }
+
+    pub fn into_model(self) -> SettingsModel {
+        self.model
+    }
+
+    pub fn config(&self) -> Result<Config, String> {
+        conf::parse(&conf::serialize(&self.base))
+    }
+
+    pub fn text_of(&self, path: &str) -> String {
+        match self.model.row(path).map(|r| &r.kind) {
+            Some(RowKind::Text(v)) => v.clone(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn edit(&mut self, path: &str, value: &str) -> Result<(), String> {
+        let mut candidate = self.base.clone();
+        apply_text(&mut candidate, path, value)?;
+        self.base = candidate;
+        let shown = self.shown_text(path);
+        self.model.set(path, Value::Text(shown));
+        let rows: Vec<(&str, String)> = TEXT_PATHS.iter().map(|p| (*p, self.shown_text(p))).collect();
+        for (p, v) in rows {
+            self.model.set(p, Value::Text(v));
+        }
+        Ok(())
+    }
+
+    fn shown_text(&self, path: &str) -> String {
+        match path {
+            POOL => pool_text(&self.base),
+            PATH => self.base.ws_path.clone(),
+            ADDRESS => self.base.address.clone(),
+            WORKER => self.base.worker.clone(),
+            THREADS => self.base.threads.to_string(),
+            TEMP_MAX => self.base.temp_max.to_string(),
+            TEMP_CRIT => self.base.temp_crit.to_string(),
+            NTP => ntp_text(&self.base),
+            WATCHDOG => self.base.watchdog_secs.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn toggled(&mut self, path: &str, value: bool) {
+        match path {
+            FULL_MEM => self.base.full_mem = value,
+            JIT => self.base.jit = value,
+            THERMAL => self.base.thermal = value,
+            _ => return,
+        }
+        self.model.set(path, on(value));
+    }
 }

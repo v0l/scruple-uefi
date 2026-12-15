@@ -15,3 +15,9 @@ webpki-roots = "1"
 getrandom = { version = "0.2", features = ["custom"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
+glass_bench_core = { git = "https://github.com/v0l/glass_bench", branch = "uefi-firmware-glue", default-features = false }
+glass_bench_paint = { git = "https://github.com/v0l/glass_bench", branch = "uefi-firmware-glue", default-features = false }
+glass_bench_soft = { git = "https://github.com/v0l/glass_bench", branch = "uefi-firmware-glue", default-features = false }
+glass_bench_ui = { git = "https://github.com/v0l/glass_bench", branch = "uefi-firmware-glue", default-features = false }
+glass_bench_widgets = { git = "https://github.com/v0l/glass_bench", branch = "uefi-firmware-glue", default-features = false }
+glass_bench_uefi = { git = "https://github.com/v0l/glass_bench", branch = "uefi-firmware-glue", features = ["firmware"] }

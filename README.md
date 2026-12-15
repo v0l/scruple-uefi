@@ -39,7 +39,14 @@ stop_after=0
 
 ## Setup screen
 
-At boot the app prints `press S for setup` for `setup_wait` seconds (default 4, `0` skips it). Press S to edit every setting on screen and save with S. Saved settings live in UEFI NVRAM under this app's own variable and win over `scruple.conf`. Press R in the screen to delete them and go back to the file. An unattended machine boots straight through after the wait.
+At boot the app prints `press S for setup` for `setup_wait` seconds (default 4, `0` skips it). Press S to open the setup screen, drawn with [glass_bench](https://github.com/v0l/glass_bench) straight into the firmware framebuffer. It has four categories: Pool, Mining, System and Save and start.
+
+- Up and Down move, Right enters the rows of a category, Left goes back to the categories, Enter edits a text row or flips a toggle, Esc starts without saving.
+- A text row opens an edit page: type, then Enter or Done to keep it, Cancel to drop it. A bad value stays on the page with the reason.
+- Save and start writes the settings to UEFI NVRAM under this app's own variable, and they win over `scruple.conf`. Delete saved settings removes them again.
+- `setup_mode=WIDTHxHEIGHT` picks the screen mode, otherwise the largest one is used. With no graphics output the app skips the screen and mines with the current settings.
+
+An unattended machine boots straight through after the wait.
 
 ## Build
 

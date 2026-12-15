@@ -463,6 +463,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass_bench_core"
+version = "0.1.0"
+source = "git+https://github.com/v0l/glass_bench?branch=uefi-firmware-glue#7e415c6e33b54505e0a7723ff1396e0a8bb64cbe"
+dependencies = [
+ "libm",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -549,6 +558,12 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "log"
@@ -1067,6 +1082,7 @@ name = "testpool"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "glass_bench_core",
  "hex",
  "rcgen",
  "rustls",
@@ -1192,6 +1208,12 @@ checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
 dependencies = [
  "tinyvec",
 ]
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "universal-hash"
