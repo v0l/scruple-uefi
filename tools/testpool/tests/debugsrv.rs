@@ -38,6 +38,10 @@ fn routes_map_to_what_they_serve() {
     assert_eq!(route("/log"), Route::Log);
     assert_eq!(route("/nope"), Route::NotFound);
     assert_eq!(route("/log/../x"), Route::NotFound);
+    assert_eq!(route("/acpi"), Route::AcpiList);
+    assert_eq!(route("/acpi/DSDT.aml"), Route::AcpiTable("DSDT.aml".into()));
+    assert_eq!(route("/acpi/"), Route::NotFound);
+    assert_eq!(route("/acpi/a/b"), Route::NotFound);
 }
 
 #[test]

@@ -25,6 +25,8 @@ pub enum Route {
     Index,
     Screen,
     Log,
+    AcpiList,
+    AcpiTable(String),
     NotFound,
 }
 
@@ -65,7 +67,11 @@ pub fn route(path: &str) -> Route {
         "/" => Route::Index,
         "/screen.bmp" => Route::Screen,
         "/log" => Route::Log,
-        _ => Route::NotFound,
+        "/acpi" => Route::AcpiList,
+        _ => match path.strip_prefix("/acpi/") {
+            Some(name) if !name.contains('/') && !name.is_empty() => Route::AcpiTable(String::from(name)),
+            _ => Route::NotFound,
+        },
     }
 }
 
@@ -154,7 +160,7 @@ pub fn response_head(status: u16, content_type: &str, length: usize) -> Vec<u8> 
 
 pub fn index_text(w: usize, h: usize) -> String {
     format!(
-        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n"
+        "scruple-uefi debug\n\nscreen {w}x{h}\n\n/screen.bmp  the screen as a bitmap, add ?scale=2 to keep every second pixel\n/log         the recent log, add ?n=500 for more lines\n/acpi        the firmware ACPI tables, each downloadable as raw AML\n"
     )
 }
 

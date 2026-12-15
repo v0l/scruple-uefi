@@ -138,6 +138,11 @@ fn answer(path: &str, query: &str) -> Sender {
             }
             None => text_response(503, String::from("no screen to capture\n")),
         },
+        Route::AcpiList => text_response(200, crate::acpi::listing()),
+        Route::AcpiTable(name) => match crate::acpi::table_by_name(&name) {
+            Some(bytes) => Sender::new(alloc::vec![debugsrv::response_head(200, "application/octet-stream", bytes.len()), bytes]),
+            None => text_response(404, String::from("no such table\n")),
+        },
         Route::NotFound => text_response(404, String::from("not found\n")),
     }
 }

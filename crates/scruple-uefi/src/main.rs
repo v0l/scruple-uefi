@@ -27,6 +27,8 @@ mod pool;
 mod pxeconf;
 mod redraw;
 mod retry;
+mod acpi;
+mod acpitab;
 mod debugnet;
 mod debugsrv;
 mod machine;
