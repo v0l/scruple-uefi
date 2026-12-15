@@ -266,8 +266,9 @@ pub enum JitProbe {
     Hash(alloc::string::String),
 }
 
-pub fn jit_probe(key: &[u8], input: &[u8]) -> JitProbe {
-    let flags = recommended_flags() | FLAG_JIT;
+pub fn jit_probe(key: &[u8], input: &[u8], jit: bool) -> JitProbe {
+    let base = recommended_flags();
+    let flags = if jit { base | FLAG_JIT } else { base & !FLAG_JIT };
     let Some(cache) = Cache::new(flags, key) else {
         return JitProbe::NoCache;
     };

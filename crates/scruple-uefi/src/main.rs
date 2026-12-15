@@ -350,8 +350,8 @@ fn main() -> Status {
     }
 }
 
-fn probe_hash() -> Result<String, jit::JitFailure> {
-    match randomx_uefi::jit_probe(jit::KNOWN_KEY, jit::KNOWN_INPUT) {
+fn probe_hash(jit: bool) -> Result<String, jit::JitFailure> {
+    match randomx_uefi::jit_probe(jit::KNOWN_KEY, jit::KNOWN_INPUT, jit) {
         randomx_uefi::JitProbe::NoCache => Err(jit::JitFailure::NoExecutableMemory),
         randomx_uefi::JitProbe::NoVm => Err(jit::JitFailure::VmNotCreated),
         randomx_uefi::JitProbe::Hash(h) => Ok(h),
@@ -360,14 +360,15 @@ fn probe_hash() -> Result<String, jit::JitFailure> {
 
 fn run_engine_test() -> Result<(), jit::JitFailure> {
     say!("jit: testing the mining engine");
-    let first = guard::risky(safe::STEP_JIT, probe_hash)?;
+    let first = guard::risky(safe::STEP_JIT, || probe_hash(true))?;
     let Err(failure) = jit::judge(Some(first.clone())) else {
         return Ok(());
     };
     let flags = randomx_uefi::recommended_flags() | randomx_uefi::FLAG_JIT;
-    let again: Vec<String> = (0..3).filter_map(|_| probe_hash().ok()).collect();
-    say!("jit: wrong hash {first}, repeats {again:?}, flags {flags:#x}");
-    Err(jit::with_repeats(failure, again, flags))
+    let again: Vec<String> = (0..3).filter_map(|_| probe_hash(true).ok()).collect();
+    let interpreter: Vec<String> = (0..3).filter_map(|_| probe_hash(false).ok()).collect();
+    say!("jit: wrong hash {first}, repeats {again:?}, interpreter {interpreter:?}, flags {flags:#x}");
+    Err(jit::with_repeats(failure, again, interpreter, flags))
 }
 
 fn engine_check(disabled: &str) {
