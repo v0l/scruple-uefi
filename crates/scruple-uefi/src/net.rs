@@ -111,8 +111,17 @@ impl SnpDevice {
     }
 }
 
+pub fn open_shared<P: uefi::proto::ProtocolPointer + ?Sized>(handle: uefi::Handle) -> uefi::Result<ScopedProtocol<P>> {
+    unsafe {
+        boot::open_protocol::<P>(
+            boot::OpenProtocolParams { handle, agent: boot::image_handle(), controller: None },
+            boot::OpenProtocolAttributes::GetProtocol,
+        )
+    }
+}
+
 fn path_text(h: uefi::Handle) -> alloc::string::String {
-    boot::open_protocol_exclusive::<uefi::proto::device_path::DevicePath>(h)
+    open_shared::<uefi::proto::device_path::DevicePath>(h)
         .map(|p| alloc::format!("{}", &*p))
         .unwrap_or_default()
 }
@@ -140,17 +149,42 @@ struct NetPci {
     path: alloc::string::String,
 }
 
+fn pci_location(io: &mut PciIo) -> alloc::string::String {
+    let this: *mut uefi_raw::protocol::pci::io::PciIoProtocol = &mut io.0;
+    let (mut seg, mut bus, mut dev, mut fun) = (0usize, 0usize, 0usize, 0usize);
+    let status = unsafe { ((*this).get_location)(this, &mut seg, &mut bus, &mut dev, &mut fun) };
+    if status.is_success() {
+        alloc::format!("{seg:x}:{bus:02x}:{dev:02x}.{fun}")
+    } else {
+        alloc::string::String::from("unknown location")
+    }
+}
+
 fn network_pci_devices() -> Vec<NetPci> {
     let mut out = Vec::new();
-    for h in boot::find_handles::<PciIo>().unwrap_or_default() {
-        let Ok(mut io) = boot::open_protocol_exclusive::<PciIo>(h) else { continue };
-        let Some(class_word) = pci_config_u32(&mut io, 8) else { continue };
+    let handles = boot::find_handles::<PciIo>().unwrap_or_default();
+    say!("net: scanning {} PCI device handle(s)", handles.len());
+    for (n, h) in handles.into_iter().enumerate() {
+        crate::bootlog::line(&alloc::format!("net: scan {n}: opening the pci protocol"));
+        let Ok(mut io) = open_shared::<PciIo>(h) else {
+            crate::bootlog::line(&alloc::format!("net: scan {n}: cannot open"));
+            continue;
+        };
+        crate::bootlog::line(&alloc::format!("net: scan {n}: reading location"));
+        let location = pci_location(&mut io);
+        crate::bootlog::line(&alloc::format!("net: scan {n}: at {location}, reading class"));
+        let Some(class_word) = pci_config_u32(&mut io, 8) else {
+            crate::bootlog::line(&alloc::format!("net: scan {n}: class read failed"));
+            continue;
+        };
+        crate::bootlog::line(&alloc::format!("net: scan {n}: class {:#04x}", class_word >> 24));
         if (class_word >> 24) as u8 != PCI_CLASS_NETWORK {
             continue;
         }
+        crate::bootlog::line("net: scan: reading id");
         let Some(id_word) = pci_config_u32(&mut io, 0) else { continue };
         let id = crate::safe::pci_id((id_word & 0xffff) as u16, (id_word >> 16) as u16);
-        out.push(NetPci { handle: h, id, path: path_text(h) });
+        out.push(NetPci { handle: h, id, path: location });
     }
     out
 }

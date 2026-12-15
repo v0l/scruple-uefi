@@ -31,7 +31,7 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 static WRITTEN: AtomicU64 = AtomicU64::new(0);
 
 pub fn volume_id(handle: Handle) -> Option<String> {
-    let path = boot::open_protocol_exclusive::<DevicePath>(handle).ok()?;
+    let path = crate::net::open_shared::<DevicePath>(handle).ok()?;
     let mut id = None;
     for node in path.node_iter() {
         if let Ok(DevicePathNodeEnum::MediaHardDrive(hd)) = node.as_enum() {
