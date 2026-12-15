@@ -4,11 +4,23 @@ use alloc::string::{String, ToString};
 use crate::stats::ShareEntry;
 
 pub const MAX_ROWS: usize = 24;
+pub const DESIGN_HEIGHT_DP: f32 = 1080.0;
+pub const MIN_WIDTH_DP: f32 = 1400.0;
 const ROW_DP: f32 = 32.0;
 const FIXED_DP: f32 = 720.0;
 
 pub fn rows_for(height_dp: f32) -> usize {
     (((height_dp - FIXED_DP) / ROW_DP) as i32).clamp(2, MAX_ROWS as i32) as usize
+}
+
+pub fn hashrate_line(hps: u64, active: usize, available: usize, total: u64, full_mem: bool, temp_mc: Option<i32>) -> String {
+    let temp = temp_mc.map_or(String::from("n/a"), |m| format!("{}C", m / 1000));
+    let mode = if full_mem { "full" } else { "light" };
+    if active == available {
+        format!("hashrate {hps} H/s on {active} threads total {total} mode {mode} temp {temp}")
+    } else {
+        format!("hashrate {hps} H/s on {active} of {available} threads total {total} mode {mode} temp {temp}")
+    }
 }
 
 pub fn rate_text(hps: f32) -> String {

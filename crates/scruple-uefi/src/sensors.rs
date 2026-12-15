@@ -30,7 +30,9 @@ pub struct ClockMeter {
 
 impl ClockMeter {
     pub fn detect(tsc_hz: u64) -> Option<ClockMeter> {
-        if &vendor() != b"GenuineIntel" || tsc_hz == 0 {
+        let intel = &vendor() == b"GenuineIntel";
+        let amd = &vendor() == b"AuthenticAMD";
+        if !(intel || amd) || tsc_hz == 0 {
             return None;
         }
         let max_leaf = unsafe { __cpuid(0).eax };
@@ -40,8 +42,13 @@ impl ClockMeter {
         if unsafe { __cpuid_count(6, 0).ecx } & 1 == 0 {
             return None;
         }
-        let raw = crate::cpureport::Raw { platform_info: Some(rdmsr(0xCE)), turbo_limits: Some(rdmsr(0x1AD)), ..Default::default() };
-        Some(ClockMeter { last: (rdmsr(0xE8), rdmsr(0xE7)), tsc_hz, top_and_base: crate::cpureport::top_and_base_mhz(&raw) })
+        let top_and_base = if intel {
+            let raw = crate::cpureport::Raw { platform_info: Some(rdmsr(0xCE)), turbo_limits: Some(rdmsr(0x1AD)), ..Default::default() };
+            crate::cpureport::top_and_base_mhz(&raw)
+        } else {
+            (None, Some(tsc_hz / 1_000_000))
+        };
+        Some(ClockMeter { last: (rdmsr(0xE8), rdmsr(0xE7)), tsc_hz, top_and_base })
     }
 
     pub fn sample(&mut self) -> Option<crate::cpureport::ClockReading> {

@@ -39,14 +39,17 @@ pub struct Found {
     pub active: Option<bool>,
 }
 
-const NUVOTON_NAMES: [(u16, &str); 14] = [
+pub const NUVOTON_NAMES: [(u16, &str); 17] = [
     (0xB470, "NCT6775"),
     (0xC330, "NCT6776"),
+    (0xC450, "NCT6106"),
     (0xC560, "NCT6779"),
     (0xC730, "NCT6683"),
     (0xC800, "NCT6791"),
     (0xC910, "NCT6792"),
     (0xD120, "NCT6793"),
+    (0xD280, "NCT6116"),
+    (0xD2A0, "NCT6122"),
     (0xD350, "NCT6795"),
     (0xD420, "NCT6796"),
     (0xD428, "NCT6798"),
@@ -122,6 +125,62 @@ pub fn ite_tach_rpm(count: u16) -> Option<u32> {
     }
     let rpm = 1_350_000 / (count as u32 * 2);
     if rpm == 0 || rpm > MAX_PLAUSIBLE_RPM { None } else { Some(rpm) }
+}
+
+pub const NUVOTON_UNLOCK_REG: u8 = 0x28;
+pub const NUVOTON_UNLOCK_BIT: u8 = 0x10;
+pub const NUVOTON_BANK_REG: u8 = 0x4E;
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Encoding {
+    Count13,
+    Rpm,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct FanLayout {
+    pub regs: &'static [u16],
+    pub encoding: Encoding,
+    pub needs_unlock: bool,
+}
+
+const NCT6775_FANS: [u16; 5] = [0x630, 0x632, 0x634, 0x636, 0x638];
+const NCT6779_FANS: [u16; 7] = [0x4C0, 0x4C2, 0x4C4, 0x4C6, 0x4C8, 0x4CA, 0x4CE];
+const NCT6106_FANS: [u16; 3] = [0x20, 0x22, 0x24];
+const NCT6116_FANS: [u16; 5] = [0x20, 0x22, 0x24, 0x26, 0x28];
+
+pub fn nuvoton_layout(id: u16) -> Option<FanLayout> {
+    let masked = id & 0xFFF8;
+    let (regs, encoding, needs_unlock): (&'static [u16], Encoding, bool) = match masked {
+        0xC330 => (&NCT6775_FANS, Encoding::Count13, false),
+        0xC450 => (&NCT6106_FANS, Encoding::Count13, false),
+        0xD280 | 0xD2A0 => (&NCT6116_FANS, Encoding::Count13, false),
+        0xC560 => (&NCT6779_FANS, Encoding::Rpm, false),
+        0xC800 | 0xC910 | 0xD120 | 0xD350 | 0xD420 | 0xD428 | 0xD450 | 0xD3A0 | 0xD800 => (&NCT6779_FANS, Encoding::Rpm, true),
+        _ => return None,
+    };
+    Some(FanLayout { regs, encoding, needs_unlock })
+}
+
+pub fn decode_nuvoton_fan(encoding: Encoding, raw: u16) -> Option<u32> {
+    let rpm = match encoding {
+        Encoding::Rpm => raw as u32,
+        Encoding::Count13 => {
+            if raw & 0xff1f == 0xff1f {
+                return None;
+            }
+            let count = ((raw & 0x1f) | ((raw & 0xff00) >> 3)) as u32;
+            if count == 0 {
+                return None;
+            }
+            1_350_000 / count
+        }
+    };
+    if rpm == 0 || rpm > MAX_PLAUSIBLE_RPM { None } else { Some(rpm) }
+}
+
+pub fn unlock_value(current: u8) -> Option<u8> {
+    if current & NUVOTON_UNLOCK_BIT != 0 { Some(current & !NUVOTON_UNLOCK_BIT) } else { None }
 }
 
 pub struct FanSummary {

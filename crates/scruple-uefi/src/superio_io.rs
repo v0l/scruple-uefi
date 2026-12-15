@@ -53,6 +53,11 @@ fn try_nuvoton(port: u16) -> Option<Found> {
     let found = superio::classify_nuvoton(read_id(port), read_vendor(port)).map(|chip| {
         let ldn = if chip.family == Family::Fintek { superio::ITE_HWM_LDN } else { superio::NUVOTON_HWM_LDN };
         let (base, active) = hwm_of(port, ldn);
+        if chip.family == Family::Nuvoton && superio::nuvoton_layout(chip.id).map(|l| l.needs_unlock).unwrap_or(false) {
+            if let Some(open) = superio::unlock_value(read_reg(port, superio::NUVOTON_UNLOCK_REG)) {
+                write_reg(port, superio::NUVOTON_UNLOCK_REG, open);
+            }
+        }
         Found { chip, base, active }
     });
     unsafe { outb(port, superio::NUVOTON_EXIT) };
@@ -147,19 +152,35 @@ pub fn chip_of(found: &[(u16, Found)]) -> Option<&Chip> {
 
 pub struct HwFans {
     base: u16,
+    nuvoton: Option<superio::FanLayout>,
+}
+
+fn nuvoton_word(base: u16, reg: u16) -> u16 {
+    hwm_write(base, superio::NUVOTON_BANK_REG, (reg >> 8) as u8);
+    let high = hwm_read(base, (reg & 0xff) as u8) as u16;
+    let low = hwm_read(base, ((reg & 0xff) + 1) as u8) as u16;
+    (high << 8) | low
 }
 
 impl HwFans {
     pub fn open() -> Option<(HwFans, Chip, u16)> {
         let found = probe();
         for (_, f) in found {
-            if f.chip.family != Family::Ite || f.active != Some(true) {
+            if f.active != Some(true) {
                 continue;
             }
             let Some(base) = f.base else {
                 continue;
             };
-            let fans = HwFans { base };
+            let nuvoton = match f.chip.family {
+                Family::Ite => None,
+                Family::Nuvoton => match superio::nuvoton_layout(f.chip.id) {
+                    Some(l) => Some(l),
+                    None => continue,
+                },
+                Family::Fintek => continue,
+            };
+            let fans = HwFans { base, nuvoton };
             if fans.read().iter().any(|r| r.is_some()) {
                 return Some((fans, f.chip, base));
             }
@@ -167,12 +188,19 @@ impl HwFans {
         None
     }
 
-    pub fn read(&self) -> [Option<u32>; 5] {
-        let mut out = [None; 5];
-        for (i, (lo, hi)) in superio::ITE_TACH.iter().enumerate() {
-            let count = ((hwm_read(self.base, *hi) as u16) << 8) | hwm_read(self.base, *lo) as u16;
-            out[i] = superio::ite_tach_rpm(count);
+    pub fn read(&self) -> Vec<Option<u32>> {
+        if let Some(l) = &self.nuvoton {
+            let saved = hwm_read(self.base, superio::NUVOTON_BANK_REG);
+            let out = l.regs.iter().map(|r| superio::decode_nuvoton_fan(l.encoding, nuvoton_word(self.base, *r))).collect();
+            hwm_write(self.base, superio::NUVOTON_BANK_REG, saved);
+            return out;
         }
-        out
+        superio::ITE_TACH
+            .iter()
+            .map(|(lo, hi)| {
+                let count = ((hwm_read(self.base, *hi) as u16) << 8) | hwm_read(self.base, *lo) as u16;
+                superio::ite_tach_rpm(count)
+            })
+            .collect()
     }
 }

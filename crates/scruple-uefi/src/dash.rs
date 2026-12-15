@@ -12,7 +12,7 @@ use glass_bench_uefi::run::Screen;
 use glass_bench_uefi::seam::LogSink;
 use glass_bench_widgets::{Align, Id, Look, Query, Responses, Role, Space, Tree, Ui};
 
-use crate::dash_text::{MAX_ROWS, clock_text, duration_text, rate_text, rows_for, share_line, short_address};
+use crate::dash_text::{DESIGN_HEIGHT_DP, MAX_ROWS, MIN_WIDTH_DP, clock_text, duration_text, rate_text, rows_for, share_line, short_address};
 use crate::redraw::Watch;
 use crate::stats::{ShareEntry, Stats};
 
@@ -119,7 +119,7 @@ pub struct MinerScreen {
 
 impl MinerScreen {
     pub fn new(w: usize, h: usize) -> MinerScreen {
-        let scale = glass_bench_core::Scale::fit(w as f32, h as f32, 800.0, 1100.0);
+        let scale = glass_bench_core::Scale::fit(w as f32, h as f32, DESIGN_HEIGHT_DP, MIN_WIDTH_DP);
         MinerScreen {
             height_dp: scale.height_dp,
             ui: Ui::new(Look::cinema().with_quality(glass_bench_paint::Quality::Low), scale),

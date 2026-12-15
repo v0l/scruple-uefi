@@ -87,11 +87,18 @@ fn the_clock_card_shows_the_effective_clock_against_the_highest_the_cpu_allows()
 #[test]
 fn the_hint_falls_back_to_the_base_clock_then_to_nothing_when_no_limit_is_known() {
     let base_only = ClockReading { effective_mhz: 3000, top_mhz: None, base_mhz: Some(3800) };
-    assert_eq!(clock_hint(&base_only), "78% of 3800 MHz");
+    assert_eq!(clock_hint(&base_only), "78% of base 3800 MHz");
     let none = ClockReading { effective_mhz: 3000, top_mhz: None, base_mhz: None };
     assert_eq!(clock_hint(&none), "");
     let zero = ClockReading { effective_mhz: 3000, top_mhz: Some(0), base_mhz: Some(0) };
     assert_eq!(clock_hint(&zero), "");
+}
+
+#[test]
+fn without_a_top_clock_boosting_past_the_base_shows_above_one_hundred_percent() {
+    let amd = ClockReading { effective_mhz: 3300, top_mhz: None, base_mhz: Some(2000) };
+    assert_eq!(clock_hint(&amd), "165% of base 2000 MHz");
+    assert_eq!(clock_value(&amd), "3300 MHz");
 }
 
 #[test]

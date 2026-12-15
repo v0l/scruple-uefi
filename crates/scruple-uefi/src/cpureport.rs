@@ -62,9 +62,12 @@ pub fn clock_value(c: &ClockReading) -> String {
 }
 
 pub fn clock_hint(c: &ClockReading) -> String {
-    match c.top_mhz.filter(|m| *m != 0).or(c.base_mhz.filter(|m| *m != 0)) {
-        Some(reference) => format!("{}% of {reference} MHz", (c.effective_mhz * 100 / reference).min(100)),
-        None => String::new(),
+    let top = c.top_mhz.filter(|m| *m != 0);
+    let base = c.base_mhz.filter(|m| *m != 0);
+    match (top, base) {
+        (Some(top), _) => format!("{}% of {top} MHz", (c.effective_mhz * 100 / top).min(100)),
+        (None, Some(base)) => format!("{}% of base {base} MHz", c.effective_mhz * 100 / base),
+        (None, None) => String::new(),
     }
 }
 

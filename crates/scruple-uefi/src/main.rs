@@ -1124,19 +1124,13 @@ fn mine(
                             say!("threads: trying {n}");
                             worker::set_active(n);
                             heat.set_total(n);
-                            let _ = stats::with(|s| {
-                                s.active = n;
-                                s.cores = n;
-                            });
+                            let _ = stats::with(|s| s.active = n);
                         }
                         autothreads::Move::Finished(v) => {
                             say!("threads: {}", autothreads::summary(&v));
                             worker::set_active(v.best);
                             heat.set_total(v.best);
-                            let _ = stats::with(|s| {
-                                s.active = v.best;
-                                s.cores = v.best;
-                            });
+                            let _ = stats::with(|s| s.active = v.best);
                             rate_t0 = tsc();
                             rate_h0 = engine.hashes();
                             tuner = None;
@@ -1206,11 +1200,8 @@ fn mine(
                     s.sample(hps as f32, (tsc() - boot_tsc) / tsc_hz);
                 });
                 say!(
-                    "hashrate {hps} H/s on {} cores total {h} mode {} temp {} threads {}",
-                    engine.workers(),
-                    if engine.is_full_mem() { "full" } else { "light" },
-                    temp_mc.map_or(alloc::string::String::from("n/a"), |m| alloc::format!("{}C", m / 1000)),
-                    heat.active()
+                    "{}",
+                    dash_text::hashrate_line(hps, heat.active(), engine.workers(), h, engine.is_full_mem(), temp_mc)
                 );
             }
         }

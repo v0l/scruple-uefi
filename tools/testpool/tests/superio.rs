@@ -111,3 +111,60 @@ fn the_report_names_the_port_the_chip_and_the_base_or_says_nothing_was_found() {
     assert_eq!(line, "port 0x4e: Nuvoton NCT6798 (id 0xd428), hardware monitor address unknown");
     assert_eq!(none_line(), "no Super I/O chip answered at ports 0x2e or 0x4e");
 }
+
+#[test]
+fn the_real_i7_chip_id_with_a_revision_in_the_low_bits_still_finds_its_fan_layout() {
+    for id in [0xD428u16, 0xD42B, 0xD42F] {
+        let l = nuvoton_layout(id).unwrap_or_else(|| panic!("{id:#x}"));
+        assert_eq!(l.encoding, Encoding::Rpm, "{id:#x}");
+        assert!(l.needs_unlock, "{id:#x}");
+        assert_eq!(l.regs[0], 0x4C0);
+    }
+}
+
+#[test]
+fn every_nuvoton_chip_the_name_table_knows_has_a_fan_layout_or_is_listed_as_unsupported() {
+    let unsupported: [u16; 3] = [0xB470, 0xC730, 0xD590];
+    for (id, name) in NUVOTON_NAMES {
+        let has = nuvoton_layout(id).is_some();
+        assert_eq!(has, !unsupported.contains(&id), "{name} {id:#x}");
+    }
+}
+
+#[test]
+fn the_nct6779_family_and_later_give_rpm_directly_and_the_older_ones_a_13_bit_count() {
+    assert_eq!(decode_nuvoton_fan(Encoding::Rpm, 2616), Some(2616));
+    assert_eq!(decode_nuvoton_fan(Encoding::Rpm, 0), None);
+    assert_eq!(decode_nuvoton_fan(Encoding::Rpm, 0xFFFF), None);
+    assert_eq!(decode_nuvoton_fan(Encoding::Rpm, 30_000), None);
+    assert_eq!(decode_nuvoton_fan(Encoding::Count13, 0xFF1F), None);
+    assert_eq!(decode_nuvoton_fan(Encoding::Count13, 0), None);
+    let count = 516u16;
+    let raw = (count & 0x1f) | ((count >> 5) << 8);
+    assert_eq!(decode_nuvoton_fan(Encoding::Count13, raw), Some(1_350_000 / 516));
+}
+
+#[test]
+fn only_the_chips_that_lock_the_hardware_monitor_mapping_ask_for_the_unlock() {
+    assert!(!nuvoton_layout(0xC560).unwrap().needs_unlock);
+    assert!(!nuvoton_layout(0xC330).unwrap().needs_unlock);
+    for id in [0xC800u16, 0xC910, 0xD120, 0xD350, 0xD420, 0xD428, 0xD450, 0xD800] {
+        assert!(nuvoton_layout(id).unwrap().needs_unlock, "{id:#x}");
+    }
+}
+
+#[test]
+fn the_unlock_clears_only_bit_four_and_only_when_it_is_set() {
+    assert_eq!(unlock_value(0x10), Some(0x00));
+    assert_eq!(unlock_value(0xFF), Some(0xEF));
+    assert_eq!(unlock_value(0x0F), None);
+    assert_eq!(unlock_value(0x00), None);
+}
+
+#[test]
+fn the_fan_registers_are_in_the_banks_the_linux_driver_uses() {
+    let l = nuvoton_layout(0xD428).unwrap();
+    assert_eq!(l.regs, &[0x4C0u16, 0x4C2, 0x4C4, 0x4C6, 0x4C8, 0x4CA, 0x4CE]);
+    assert!(l.regs.iter().all(|r| (r >> 8) == 4));
+    assert_eq!(nuvoton_layout(0xC450).unwrap().regs, &[0x20u16, 0x22, 0x24]);
+}
