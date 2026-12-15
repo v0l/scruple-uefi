@@ -269,7 +269,7 @@ impl MinerScreen {
             }
             let area = self.ui.responses.get(id).rect;
             if area.w > 8.0 && area.h > 8.0 && !values.is_empty() {
-                let data = ChartData::new(values, &none);
+                let data = ChartData::new(values, &none).tight();
                 let layout = chart_layout(&th, ChartKind::Line, &data, area);
                 trend_chart(&mut p, &skin, &layout, &data);
             }
