@@ -223,6 +223,28 @@ pub fn intel_report(tsc_hz: u64) -> alloc::string::String {
     })
 }
 
+pub fn cpu_report() -> alloc::string::String {
+    if &vendor() == b"AuthenticAMD" {
+        amd_report()
+    } else {
+        intel_report(tsc_hz())
+    }
+}
+
+pub fn amd_report() -> alloc::string::String {
+    let leaf1 = unsafe { __cpuid(1) };
+    let base = (leaf1.eax >> 8) & 0xf;
+    let ext_family = (leaf1.eax >> 20) & 0xff;
+    let family = if base == 0xf { base + ext_family } else { base };
+    let model = ((leaf1.eax >> 4) & 0xf) | (((leaf1.eax >> 16) & 0xf) << 4);
+    let raw = smn_read(THM_TCON_CUR_TMP);
+    let dies: alloc::vec::Vec<Option<i32>> = match crate::amdtemp::ccd_offset(family, model) {
+        Some((offset, count)) => (0..count).map(|d| crate::amdtemp::ccd_mc(smn_read(crate::amdtemp::ccd_address(offset, d)))).collect(),
+        None => alloc::vec::Vec::new(),
+    };
+    crate::amdtemp::report(raw, family, model, &dies)
+}
+
 impl Sensor {
     pub fn detect() -> Result<Sensor, &'static str> {
         if hypervisor_present() {
@@ -235,8 +257,8 @@ impl Sensor {
                 return Err("AMD host bridge not found at 00:00.0");
             }
             let raw = smn_read(THM_TCON_CUR_TMP);
-            if thermal::amd_decode(raw).is_none() {
-                return Err("AMD thermal register returned nothing usable");
+            if crate::amdtemp::tctl_mc(raw).is_none() {
+                return Err("AMD thermal register returned nothing trusted");
             }
             return Ok(Sensor { source: Source::AmdSmn });
         }
@@ -268,7 +290,7 @@ impl Sensor {
 
     pub fn read_millicelsius(&self) -> Option<i32> {
         match self.source {
-            Source::AmdSmn => thermal::amd_decode(smn_read(THM_TCON_CUR_TMP)),
+            Source::AmdSmn => crate::amdtemp::tctl_mc(smn_read(THM_TCON_CUR_TMP)),
             Source::IntelDts { tjmax } => thermal::intel_decode(rdmsr(0x19C), tjmax),
         }
     }

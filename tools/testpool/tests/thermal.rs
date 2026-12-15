@@ -6,15 +6,6 @@ mod thermal;
 use thermal::*;
 
 #[test]
-fn amd_tctl_matches_the_kernel_formula() {
-    assert_eq!(amd_decode(0x1B40_0000), Some(((0x1B40_0000u32 >> 21) as i32) * 125));
-    assert_eq!(amd_decode(70 * 8 << 21), Some(70_000));
-    assert_eq!(amd_decode((70 * 8 << 21) | (1 << 19)), Some(21_000));
-    assert_eq!(amd_decode(0xFFFF_FFFF), None);
-    assert_eq!(amd_decode(0), Some(0));
-}
-
-#[test]
 fn intel_readout_counts_down_from_tjmax() {
     let status = (1u64 << 31) | (30u64 << 16);
     assert_eq!(intel_decode(status, 100), Some(70_000));
@@ -29,7 +20,6 @@ fn implausible_readings_are_dropped() {
     assert_eq!(plausible(200_000), None);
     assert_eq!(plausible(-40_000), None);
     assert_eq!(plausible(65_000), Some(65_000));
-    assert_eq!(amd_decode(0x7FF << 21), None);
 }
 
 #[test]

@@ -14,17 +14,6 @@ pub fn plausible(mc: i32) -> Option<i32> {
     }
 }
 
-pub fn amd_decode(raw: u32) -> Option<i32> {
-    if raw == 0xFFFF_FFFF {
-        return None;
-    }
-    let mut mc = ((raw >> 21) as i32) * 125;
-    if raw & (1 << 19) != 0 {
-        mc -= 49_000;
-    }
-    plausible(mc)
-}
-
 pub fn intel_tjmax(temperature_target: u64) -> u32 {
     let t = ((temperature_target >> 16) & 0xff) as u32;
     if t == 0 {

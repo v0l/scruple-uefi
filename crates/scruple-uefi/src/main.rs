@@ -15,6 +15,7 @@ mod app;
 mod bootlog;
 mod conf;
 mod cpureport;
+mod amdtemp;
 mod dash;
 mod dash_run;
 mod dash_text;
