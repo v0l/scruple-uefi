@@ -51,7 +51,8 @@ jit=true
 | `threads` | `0` uses every enabled core. |
 | `full_mem` | `true` uses the 2 GB dataset, `false` the 256 MB light mode. |
 | `jit` | `false` forces the RandomX interpreter. |
-| `thermal`, `temp_max`, `temp_crit` | Throttle threads above `temp_max` (default 85) and stop above `temp_crit` (default 95). Needs a real AMD or Intel sensor. |
+| `thermal`, `temp_max`, `temp_crit` | The temperature is always shown when a real AMD or Intel sensor is found. With `thermal=true` it also throttles threads above `temp_max` (default 85) and stops above `temp_crit` (default 95). |
+| `log_part` | The partition id (the `PARTUUID` that `blkid` prints) of a FAT32 volume to write `scruple-boot.log` to. Nothing is written unless it is set. Every volume id is printed at boot. |
 | `ntp` | `auto` asks the DHCP server's NTP servers, then `ntp.ubuntu.com`, then `time.google.com`. `host[:port]` forces one, `off` keeps the firmware clock. |
 | `watchdog` | Seconds without progress before the machine resets. `0` is off. Default 120. |
 | `dashboard` | `false` keeps the plain text log instead of the dashboard. |
@@ -109,3 +110,7 @@ cd tools/testpool && cargo +stable test --release --target x86_64-unknown-linux-
 ## Boot on hardware
 
 Copy the `.efi` to `EFI/BOOT/BOOTX64.EFI` on a FAT32 stick, with an optional `scruple.conf` in its root, and boot with Secure Boot off. For Ventoy, run `CONF=my.conf scripts/make_iso.sh` and copy `scruple-miner.iso` to the stick.
+
+### Network boot
+
+Put `scruple-uefi.efi` and a `scruple.conf` on a TFTP server and point DHCP at it (`next-server` and the boot file name). After a PXE boot the app asks the same server for `scruple.conf` beside the boot file, if no drive has one. The dashboard shows the machine, CPU, RAM and the fan status from the firmware's own tables.
