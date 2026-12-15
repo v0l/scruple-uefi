@@ -22,6 +22,7 @@ mod dash_status;
 mod fan;
 mod glass_setup;
 mod guard;
+mod bootnext;
 mod import;
 mod jit;
 mod logvol;
@@ -666,7 +667,7 @@ fn mine(
                         say!("debug: resetting the machine now");
                         let _ = dash_run::pump(true);
                         guard::mark_clean_exit();
-                        uefi::runtime::reset(uefi::runtime::ResetType::COLD, Status::SUCCESS, None);
+                        guard::reset_to_this_entry();
                     }
                     Some(debugnet::Pending::Restart(next)) => {
                         engine.pause();

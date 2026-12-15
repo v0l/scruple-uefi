@@ -107,6 +107,16 @@ pub fn remember_crash(previous_state: Option<&str>) -> String {
     merged
 }
 
+pub fn reset_to_this_entry() {
+    let current = runtime::get_variable_boxed(cstr16!("BootCurrent"), &runtime::VariableVendor::GLOBAL_VARIABLE).ok();
+    let entry = current.and_then(|(data, _)| crate::bootnext::next_from_current(&data));
+    let set = entry
+        .map(|e| runtime::set_variable(cstr16!("BootNext"), &runtime::VariableVendor::GLOBAL_VARIABLE, attrs(), &e).is_ok())
+        .unwrap_or(false);
+    crate::say!("{}", crate::bootnext::summary(entry, set));
+    runtime::reset(ResetType::COLD, Status::SUCCESS, None);
+}
+
 pub fn mark_clean_exit() {
     write_state("clean");
 }
@@ -132,7 +142,7 @@ fn panic(info: &PanicInfo) -> ! {
     write_state(&summary);
     crate::say!("rebooting in {PANIC_READ_SECS} seconds");
     boot::stall(Duration::from_secs(PANIC_READ_SECS));
-    runtime::reset(ResetType::COLD, Status::ABORTED, None);
+    reset_to_this_entry();
     loop {
         unsafe { core::arch::asm!("hlt", options(nomem, nostack)) };
     }
