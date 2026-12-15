@@ -103,6 +103,45 @@ fn editing_the_address_changes_only_the_address() {
 }
 
 #[test]
+fn the_biggest_possible_saved_config_still_fits_the_nvram_limit() {
+    let mut c = base();
+    c.pool_host = "h".repeat(60);
+    c.ws_path = format!("/{}", "p".repeat(60));
+    c.address = "x".repeat(MAX_FIELD_LEN);
+    c.worker = "w".repeat(MAX_FIELD_LEN);
+    c.sni = Some("s".repeat(60));
+    c.log_part = Some("a".repeat(36));
+    c.debug_port = 65535;
+    c.ntp = sntp::NtpSetting::Host { host: "n".repeat(60), port: 123 };
+    let size = conf::serialize(&c).len();
+    assert!(size <= MAX_SAVED_BYTES, "{size} bytes is over the {MAX_SAVED_BYTES} byte limit");
+}
+
+#[test]
+fn the_debug_port_log_partition_and_fan_registers_are_editable_on_screen() {
+    let c = base();
+    let mut s = Setup::new(&c);
+    assert_eq!(s.text_of("system/debug_port"), "off");
+    assert_eq!(s.text_of("system/log_part"), "off");
+    assert_eq!(s.text_of("mining/fan_ec"), "0x84:0x85");
+    assert_eq!(s.edit("system/debug_port", "8080"), Ok(()));
+    assert_eq!(s.edit("system/log_part", "81c60eff-03"), Ok(()));
+    assert_eq!(s.edit("mining/fan_ec", "0x10:0x11"), Ok(()));
+    let out = s.config().unwrap();
+    assert_eq!(out.debug_port, 8080);
+    assert_eq!(out.log_part.as_deref(), Some("81c60eff-03"));
+    assert_eq!(out.fan_ec, Some((0x10, 0x11)));
+    assert_eq!(s.edit("system/debug_port", "off"), Ok(()));
+    assert_eq!(s.edit("system/log_part", "off"), Ok(()));
+    assert_eq!(s.edit("mining/fan_ec", "off"), Ok(()));
+    let out = s.config().unwrap();
+    assert_eq!((out.debug_port, out.log_part, out.fan_ec), (0, None, None));
+    assert!(s.edit("system/debug_port", "web").is_err());
+    assert!(s.edit("system/log_part", "my usb").is_err());
+    assert!(s.edit("mining/fan_ec", "fast").is_err());
+}
+
+#[test]
 fn bad_values_are_refused_with_a_reason_and_change_nothing() {
     let c = base();
     let mut s = Setup::new(&c);

@@ -25,8 +25,11 @@ const TEMP_MAX: &str = "mining/temp_max";
 const TEMP_CRIT: &str = "mining/temp_crit";
 const NTP: &str = "system/ntp";
 const WATCHDOG: &str = "system/watchdog";
+const DEBUG_PORT: &str = "system/debug_port";
+const LOG_PART: &str = "system/log_part";
+const FAN_EC: &str = "mining/fan_ec";
 
-pub const TEXT_PATHS: [&str; 8] = [POOL, PATH, ADDRESS, WORKER, THREADS, TEMP_MAX, TEMP_CRIT, WATCHDOG];
+pub const TEXT_PATHS: [&str; 11] = [POOL, PATH, ADDRESS, WORKER, THREADS, TEMP_MAX, TEMP_CRIT, FAN_EC, WATCHDOG, DEBUG_PORT, LOG_PART];
 
 pub struct Setup {
     base: Config,
@@ -47,6 +50,21 @@ fn ntp_text(c: &Config) -> String {
         NtpSetting::Off => "off".to_string(),
         NtpSetting::Host { host, port } => alloc::format!("{host}:{port}"),
     }
+}
+
+fn fan_ec_text(c: &Config) -> String {
+    match c.fan_ec {
+        Some((low, high)) => alloc::format!("{low:#x}:{high:#x}"),
+        None => "off".to_string(),
+    }
+}
+
+fn debug_port_text(c: &Config) -> String {
+    if c.debug_port == 0 { "off".to_string() } else { c.debug_port.to_string() }
+}
+
+fn log_part_text(c: &Config) -> String {
+    c.log_part.clone().unwrap_or_else(|| "off".to_string())
 }
 
 fn text_row(id: &str, label: &str, value: String) -> Row {
@@ -96,6 +114,10 @@ fn build_model(c: &Config) -> SettingsModel {
                         text_row("temp_crit", "Stop mining above (C)", c.temp_crit.to_string()),
                     ],
                 ),
+                Section::new(
+                    "Fan",
+                    alloc::vec![text_row("fan_ec", "Fan registers (LOW:HIGH, or off)", fan_ec_text(c))],
+                ),
             ],
         )
         .icon("mining")
@@ -103,13 +125,22 @@ fn build_model(c: &Config) -> SettingsModel {
         Category::sections(
             "system",
             "System",
-            alloc::vec![Section::new(
-                "Clock and safety",
-                alloc::vec![
-                    text_row("ntp", "NTP (auto, off or host[:port])", ntp_text(c)),
-                    text_row("watchdog", "Watchdog seconds (0 is off)", c.watchdog_secs.to_string()),
-                ],
-            )],
+            alloc::vec![
+                Section::new(
+                    "Clock and safety",
+                    alloc::vec![
+                        text_row("ntp", "NTP (auto, off or host[:port])", ntp_text(c)),
+                        text_row("watchdog", "Watchdog seconds (0 is off)", c.watchdog_secs.to_string()),
+                    ],
+                ),
+                Section::new(
+                    "Debug",
+                    alloc::vec![
+                        text_row("debug_port", "Debug web port (screenshot and log, or off)", debug_port_text(c)),
+                        text_row("log_part", "Log to partition id (or off)", log_part_text(c)),
+                    ],
+                ),
+            ],
         )
         .icon("system")
         .summary("Time and watchdog"),
@@ -147,6 +178,9 @@ fn apply_text(c: &mut Config, path: &str, value: &str) -> Result<(), String> {
         "temp_crit" => c.temp_crit = parsed.temp_crit,
         "ntp" => c.ntp = parsed.ntp,
         "watchdog" => c.watchdog_secs = parsed.watchdog_secs,
+        "debug_port" => c.debug_port = parsed.debug_port,
+        "log_part" => c.log_part = parsed.log_part,
+        "fan_ec" => c.fan_ec = parsed.fan_ec,
         _ => return Err(alloc::format!("{key} is not editable")),
     }
     if c.temp_max >= c.temp_crit {
@@ -208,6 +242,9 @@ impl Setup {
             TEMP_CRIT => self.base.temp_crit.to_string(),
             NTP => ntp_text(&self.base),
             WATCHDOG => self.base.watchdog_secs.to_string(),
+            DEBUG_PORT => debug_port_text(&self.base),
+            LOG_PART => log_part_text(&self.base),
+            FAN_EC => fan_ec_text(&self.base),
             _ => String::new(),
         }
     }

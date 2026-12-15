@@ -94,9 +94,50 @@ fn the_debug_port_is_off_by_default_and_survives_a_round_trip() {
     let c = conf::parse("address=xsl1abc\ndebug_port=8080\n").unwrap();
     assert_eq!(c.debug_port, 8080);
     assert_eq!(conf::parse(&conf::serialize(&c)).unwrap().debug_port, 8080);
-    assert!(!conf::serialize(&conf::parse("address=xsl1abc\n").unwrap()).contains("debug_port"));
+    assert!(conf::serialize(&conf::parse("address=xsl1abc\n").unwrap()).contains("debug_port=0"));
     assert!(conf::parse("address=xsl1abc\ndebug_port=http\n").is_err());
     assert!(conf::parse("address=xsl1abc\ndebug_port=70000\n").is_err());
+}
+
+#[test]
+fn a_saved_config_only_overrides_the_keys_it_contains_the_file_fills_the_rest() {
+    let file = conf::parse("address=xsl1file\nworker=filew\ndebug_port=8080\nlog_part=81c60eff-03\nthreads=4\n").unwrap();
+    let saved_by_an_old_build = "pool=wss://scruple.eu:443\npath=/ws\naddress=xsl1saved\nworker=savedw\nthreads=0\n";
+    let merged = conf::parse_over(file.clone(), saved_by_an_old_build).unwrap();
+    assert_eq!(merged.address, "xsl1saved");
+    assert_eq!(merged.worker, "savedw");
+    assert_eq!(merged.threads, 0);
+    assert_eq!(merged.debug_port, 8080, "a key the saved copy never stored must come from the file");
+    assert_eq!(merged.log_part.as_deref(), Some("81c60eff-03"));
+}
+
+#[test]
+fn a_new_save_states_off_explicitly_so_the_file_cannot_turn_it_back_on() {
+    let file = conf::parse("address=xsl1file\ndebug_port=8080\nlog_part=81c60eff-03\nfan_ec=0x10:0x11\n").unwrap();
+    let mut chosen = file.clone();
+    chosen.debug_port = 0;
+    chosen.log_part = None;
+    chosen.fan_ec = None;
+    let saved = conf::serialize(&chosen);
+    assert!(saved.contains("debug_port=0") && saved.contains("log_part=off") && saved.contains("fan_ec=off"));
+    let merged = conf::parse_over(file, &saved).unwrap();
+    assert_eq!(merged.debug_port, 0);
+    assert_eq!(merged.log_part, None);
+    assert_eq!(merged.fan_ec, None);
+}
+
+#[test]
+fn a_saved_config_with_no_address_still_needs_one_from_somewhere() {
+    let file = conf::parse("address=xsl1file\n").unwrap();
+    assert_eq!(conf::parse_over(file, "worker=w\n").unwrap().address, "xsl1file");
+    assert!(conf::parse_over(conf::Config::default(), "worker=w\n").is_err());
+}
+
+#[test]
+fn log_part_accepts_off_and_a_bad_id_is_refused() {
+    assert_eq!(conf::parse("address=a\nlog_part=off\n").unwrap().log_part, None);
+    assert_eq!(conf::parse("address=a\nlog_part=81c60eff-03\n").unwrap().log_part.as_deref(), Some("81c60eff-03"));
+    assert!(conf::parse("address=a\nlog_part=my usb\n").is_err());
 }
 
 #[test]

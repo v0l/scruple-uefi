@@ -77,15 +77,17 @@ fn load_file_config() -> (conf::Config, String) {
 
 fn load_config() -> (conf::Config, conf::Config, String) {
     let (file, notice) = load_file_config();
-    let cfg = match store::load() {
-        Some(Ok(saved)) => {
-            say!("config: using settings saved in NVRAM (scruple.conf is the fallback)");
-            saved
-        }
-        Some(Err(e)) => {
-            say!("config: saved settings are invalid ({e}), using scruple.conf");
-            file.clone()
-        }
+    let cfg = match store::load_text() {
+        Some(text) => match conf::parse_over(file.clone(), &text) {
+            Ok(saved) => {
+                say!("config: using settings saved in NVRAM, keys it does not hold come from scruple.conf");
+                saved
+            }
+            Err(e) => {
+                say!("config: saved settings are invalid ({e}), using scruple.conf");
+                file.clone()
+            }
+        },
         None => file.clone(),
     };
     (cfg, file, notice)

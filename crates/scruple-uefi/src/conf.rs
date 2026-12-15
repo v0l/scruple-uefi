@@ -121,11 +121,9 @@ pub fn serialize(c: &Config) -> String {
     s.push_str(&alloc::format!("dashboard={}\n", c.dashboard));
     match &c.log_part {
         Some(id) => s.push_str(&alloc::format!("log_part={id}\n")),
-        None => {}
+        None => s.push_str("log_part=off\n"),
     }
-    if c.debug_port != 0 {
-        s.push_str(&alloc::format!("debug_port={}\n", c.debug_port));
-    }
+    s.push_str(&alloc::format!("debug_port={}\n", c.debug_port));
     match c.fan_ec {
         Some((low, high)) => s.push_str(&alloc::format!("fan_ec={low:#x}:{high:#x}\n")),
         None => s.push_str("fan_ec=off\n"),
@@ -139,7 +137,11 @@ pub fn serialize(c: &Config) -> String {
 }
 
 pub fn parse(text: &str) -> Result<Config, String> {
-    let mut c = Config::default();
+    parse_over(Config::default(), text)
+}
+
+pub fn parse_over(base: Config, text: &str) -> Result<Config, String> {
+    let mut c = base;
     for (n, raw) in text.lines().enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -201,12 +203,21 @@ pub fn parse(text: &str) -> Result<Config, String> {
             }
             "crash_at" => c.crash_at = Some(v.to_string()),
             "log_part" => {
-                if !crate::logvol::valid_spec(v) {
-                    return Err(alloc::format!("line {}: log_part is a partition id like 81c60eff-02", n + 1));
+                if matches!(v, "off" | "none") {
+                    c.log_part = None;
+                } else if crate::logvol::valid_spec(v) {
+                    c.log_part = Some(v.trim().to_string());
+                } else {
+                    return Err(alloc::format!("line {}: log_part is a partition id like 81c60eff-02, or off", n + 1));
                 }
-                c.log_part = Some(v.trim().to_string());
             }
-            "debug_port" => c.debug_port = v.parse().map_err(|_| alloc::format!("line {}: debug_port is a port number, 0 turns it off", n + 1))?,
+            "debug_port" => {
+                c.debug_port = if matches!(v, "off" | "none") {
+                    0
+                } else {
+                    v.parse().map_err(|_| alloc::format!("line {}: debug_port is a port number, or off", n + 1))?
+                }
+            }
             "fan_ec" => c.fan_ec = parse_fan_ec(v).map_err(|e| alloc::format!("line {}: {e}", n + 1))?,
             "fake_fan" => c.fake_fan = Some(v.parse().map_err(|_| alloc::format!("line {}: bad fake_fan", n + 1))?),
             "fake_temp" => {
