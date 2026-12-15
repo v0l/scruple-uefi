@@ -19,7 +19,6 @@ const ADDRESS: &str = "pool/address";
 const WORKER: &str = "pool/worker";
 const THREADS: &str = "mining/threads";
 const FULL_MEM: &str = "mining/full_mem";
-const JIT: &str = "mining/jit";
 const THERMAL: &str = "mining/thermal";
 const TEMP_MAX: &str = "mining/temp_max";
 const TEMP_CRIT: &str = "mining/temp_crit";
@@ -103,7 +102,6 @@ fn build_model(c: &Config) -> SettingsModel {
                     alloc::vec![
                         text_row("threads", "Threads (0 is every core)", c.threads.to_string()),
                         Row::toggle("full_mem", "Full memory mode (2 GB)", c.full_mem),
-                        Row::toggle("jit", "RandomX JIT", c.jit),
                     ],
                 ),
                 Section::new(
@@ -252,7 +250,6 @@ impl Setup {
     pub fn toggled(&mut self, path: &str, value: bool) {
         match path {
             FULL_MEM => self.base.full_mem = value,
-            JIT => self.base.jit = value,
             THERMAL => self.base.thermal = value,
             _ => return,
         }

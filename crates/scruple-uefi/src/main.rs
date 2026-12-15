@@ -20,6 +20,7 @@ mod fan;
 mod glass_setup;
 mod guard;
 mod import;
+mod jit;
 mod logvol;
 mod link;
 mod miner;
@@ -224,7 +225,6 @@ fn publish_config(cfg: &conf::Config, status: &str) {
         s.worker = cfg.worker.clone();
         s.address = cfg.address.clone();
         s.full_mem = cfg.full_mem;
-        s.jit = cfg.jit;
         s.status = String::from(status);
     });
 }
@@ -348,6 +348,43 @@ fn main() -> Status {
     }
 }
 
+fn run_engine_test() -> Result<(), jit::JitFailure> {
+    say!("jit: testing the mining engine");
+    let probe = guard::risky(safe::STEP_JIT, || randomx_uefi::jit_probe(jit::KNOWN_KEY, jit::KNOWN_INPUT));
+    match probe {
+        randomx_uefi::JitProbe::NoCache => Err(jit::JitFailure::NoExecutableMemory),
+        randomx_uefi::JitProbe::NoVm => Err(jit::judge(None).unwrap_err()),
+        randomx_uefi::JitProbe::Hash(h) => jit::judge(Some(h)),
+    }
+}
+
+fn engine_check(disabled: &str) {
+    let mut failure = jit::failure_from_record(disabled);
+    loop {
+        if failure.is_none() {
+            match run_engine_test() {
+                Ok(()) => {
+                    say!("jit: the mining engine works");
+                    return;
+                }
+                Err(f) => failure = Some(f),
+            }
+        }
+        let f = failure.take().unwrap();
+        let text = jit::failure_text(&f);
+        say!("jit: {f:?}");
+        if !dash_run::is_open() {
+            say!("{text}");
+            loop {
+                guard::feed();
+                boot::stall(Duration::from_secs(1));
+            }
+        }
+        dash_run::wait_failure(&text);
+        guard::forget(safe::JIT);
+    }
+}
+
 fn mine(
     cfg: &conf::Config,
     disabled: &str,
@@ -375,16 +412,9 @@ fn mine(
     });
     let _ = dash_run::pump(true);
     say!("randomx: ran {} static constructors", randomx_uefi::run_static_constructors());
-    let base_flags = randomx_uefi::recommended_flags() & !randomx_uefi::FLAG_JIT;
-    guard::breadcrumb("randomx selftest");
-    say!("step: interpreter selftest");
-    let _ = randomx_uefi::selftest(base_flags, |m| say!("{m}"));
-    if cfg.jit {
-        say!("step: jit selftest");
-        let _ = randomx_uefi::selftest(base_flags | randomx_uefi::FLAG_JIT, |m| say!("{m}"));
-    }
+    engine_check(disabled);
     say!("step: creating engine");
-    let mut engine = miner::Engine::new(workers, cfg.full_mem, cfg.jit);
+    let mut engine = miner::Engine::new(workers, cfg.full_mem);
     say!("step: starting network");
     guard::breadcrumb("engine created");
     let sensor = if !safe::has(disabled, safe::THERMAL) {

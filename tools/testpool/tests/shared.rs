@@ -141,6 +141,15 @@ fn log_part_accepts_off_and_a_bad_id_is_refused() {
 }
 
 #[test]
+fn an_old_file_that_still_has_a_jit_line_loads_and_the_key_is_not_written_back() {
+    for v in ["true", "false", "no"] {
+        let c = conf::parse(&format!("address=xsl1abc\njit={v}\n")).unwrap();
+        assert!(!conf::serialize(&c).contains("jit"), "{v}");
+    }
+    assert!(conf::serialize(&conf::parse("address=xsl1abc\n").unwrap()).lines().all(|l| !l.starts_with("jit")));
+}
+
+#[test]
 fn rejects_bad_lines() {
     assert!(conf::parse("pool=host:notaport").is_err());
     assert!(conf::parse("bogus=1").is_err());

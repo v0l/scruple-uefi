@@ -82,6 +82,15 @@ pub fn clear_disabled() {
     let _ = runtime::delete_variable(cstr16!("ScrupleDisabled"), &VENDOR);
 }
 
+pub fn forget(feature: &str) {
+    let left = crate::safe::without(&disabled_features(), feature);
+    if left.is_empty() {
+        clear_disabled();
+    } else {
+        let _ = runtime::set_variable(cstr16!("ScrupleDisabled"), &VENDOR, attrs(), left.as_bytes());
+    }
+}
+
 pub fn disabled_features() -> String {
     match runtime::get_variable_boxed(cstr16!("ScrupleDisabled"), &VENDOR) {
         Ok((data, _)) => String::from_utf8_lossy(&data).into_owned(),

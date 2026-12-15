@@ -26,7 +26,6 @@ fn serialize_roundtrips_every_field() {
     let mut c = base();
     c.threads = 6;
     c.full_mem = true;
-    c.jit = false;
     c.thermal = false;
     c.temp_max = 80;
     c.temp_crit = 92;
@@ -43,7 +42,7 @@ fn every_text_path_is_a_text_row_and_every_toggle_path_a_toggle() {
         let row = s.model().row(p).unwrap_or_else(|| panic!("no row {p}"));
         assert!(matches!(row.kind, RowKind::Text(_)), "{p}");
     }
-    for p in ["mining/full_mem", "mining/jit", "mining/thermal"] {
+    for p in ["mining/full_mem", "mining/thermal"] {
         assert!(matches!(s.model().row(p).unwrap().kind, RowKind::Toggle(_)), "{p}");
     }
     for p in [SAVE, RESET] {
@@ -195,7 +194,7 @@ fn bad_values_are_refused_with_a_reason_and_change_nothing() {
 fn toggles_update_the_config_and_the_model() {
     let c = base();
     let mut s = Setup::new(&c);
-    for (path, key) in [("mining/full_mem", 0), ("mining/jit", 1), ("mining/thermal", 2)] {
+    for (path, key) in [("mining/full_mem", 0), ("mining/thermal", 1)] {
         let was = match s.model().row(path).unwrap().kind {
             RowKind::Toggle(v) => v,
             _ => unreachable!(),
@@ -203,7 +202,7 @@ fn toggles_update_the_config_and_the_model() {
         s.toggled(path, !was);
         assert_eq!(s.model().row(path).unwrap().kind, RowKind::Toggle(!was), "{path}");
         let cfg = s.config().unwrap();
-        let now = [cfg.full_mem, cfg.jit, cfg.thermal][key];
+        let now = [cfg.full_mem, cfg.thermal][key];
         assert_eq!(now, !was, "{path}");
     }
 }

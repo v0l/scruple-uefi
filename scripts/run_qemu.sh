@@ -27,7 +27,6 @@ address=dxsl1selftest
 worker=selftest
 threads=$THREADS
 full_mem=$FULL_MEM
-jit=${JIT:-true}
 stop_after=$ACCEPT
 dashboard=${DASHBOARD:-false}
 thermal=${THERMAL_ON:-false}

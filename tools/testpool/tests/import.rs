@@ -61,7 +61,7 @@ fn an_imported_config_keeps_every_field_the_file_set() {
     let text = "pool=wss://scruple.eu:8443\npath=/ws\naddress=xsl1abc\nworker=rig\nthreads=3\nfull_mem=true\njit=false\nntp=off\n";
     let found = pick(&[candidate("drive 1", text)]).found.unwrap().config;
     assert_eq!((found.pool_host.as_str(), found.pool_port, found.tls), ("scruple.eu", 8443, true));
-    assert_eq!((found.threads, found.full_mem, found.jit), (3, true, false));
+    assert_eq!((found.threads, found.full_mem), (3, true));
     assert_eq!(found.worker, "rig");
 }
 

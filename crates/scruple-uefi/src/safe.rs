@@ -9,6 +9,7 @@ pub const STEP_CORES: &str = "starting the other cores";
 pub const STEP_NET: &str = "opening the network card";
 pub const STEP_CLOCK: &str = "timing the processor";
 pub const STEP_SUPERIO: &str = "probing the Super I/O chip";
+pub const STEP_JIT: &str = "testing the mining engine";
 
 pub const BLT: &str = "blt";
 pub const SETUP: &str = "setup";
@@ -17,6 +18,7 @@ pub const THERMAL: &str = "thermal";
 pub const FAN: &str = "fan";
 pub const CORES: &str = "cores";
 pub const SUPERIO: &str = "superio";
+pub const JIT: &str = "jit";
 
 const PCI_STEP_PREFIX: &str = "connecting pci ";
 const PCI_SKIP_PREFIX: &str = "skip-pci-";
@@ -39,6 +41,17 @@ pub fn crashed_step(previous_state: Option<&str>) -> Option<&str> {
 
 pub fn has(list: &str, feature: &str) -> bool {
     list.split(',').any(|f| f == feature)
+}
+
+pub fn without(list: &str, feature: &str) -> String {
+    let mut out = String::new();
+    for f in list.split(',').filter(|f| !f.is_empty() && *f != feature) {
+        if !out.is_empty() {
+            out.push(',');
+        }
+        out.push_str(f);
+    }
+    out
 }
 
 fn add(list: &str, feature: &str) -> String {
@@ -69,6 +82,7 @@ pub fn merge(existing: &str, previous_state: Option<&str>) -> String {
         Some(STEP_FAN) => add(existing, FAN),
         Some(STEP_CORES) => add(existing, CORES),
         Some(STEP_SUPERIO) => add(existing, SUPERIO),
+        Some(STEP_JIT) => add(existing, JIT),
         Some(s) if s.starts_with(PCI_STEP_PREFIX) => add(existing, &pci_skip_feature(&s[PCI_STEP_PREFIX.len()..])),
         _ => String::from(existing),
     }

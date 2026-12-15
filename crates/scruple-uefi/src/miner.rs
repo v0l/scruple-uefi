@@ -48,14 +48,9 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(workers: usize, full_mem: bool, jit: bool) -> Self {
+    pub fn new(workers: usize, full_mem: bool) -> Self {
         worker::set_total(workers);
-        let mut flags = randomx_uefi::recommended_flags();
-        if jit {
-            flags |= randomx_uefi::FLAG_JIT;
-        } else {
-            flags &= !randomx_uefi::FLAG_JIT;
-        }
+        let flags = randomx_uefi::recommended_flags() | randomx_uefi::FLAG_JIT;
         Self {
             vms: Vec::new(),
             dataset: None,
@@ -88,17 +83,12 @@ impl Engine {
         self.cache = None;
         let flags = self.flags;
         log(&alloc::format!(
-            "randomx flags {flags:#x} jit={} hard_aes={}",
-            flags & randomx_uefi::FLAG_JIT != 0,
+            "randomx flags {flags:#x} hard_aes={}",
             flags & randomx_uefi::FLAG_HARD_AES != 0
         ));
         log("building RandomX cache (256 MB)");
         crate::guard::feed();
-        let Some(cache) = Cache::new(flags, &seed).or_else(|| {
-            log("jit cache unavailable, falling back to the interpreter");
-            self.flags &= !randomx_uefi::FLAG_JIT;
-            Cache::new(self.flags, &seed)
-        }) else {
+        let Some(cache) = Cache::new(flags, &seed) else {
             log("cannot allocate the RandomX cache");
             return;
         };

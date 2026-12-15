@@ -39,7 +39,6 @@ address=<your payout address>
 worker=rig-1
 threads=0
 full_mem=true
-jit=true
 ```
 
 | Key | Meaning |
@@ -50,7 +49,6 @@ jit=true
 | `worker` | Worker name shown on the pool. |
 | `threads` | `0` uses every enabled core. |
 | `full_mem` | `true` uses the 2 GB dataset, `false` the 256 MB light mode. |
-| `jit` | `false` forces the RandomX interpreter. |
 | `thermal`, `temp_max`, `temp_crit` | The temperature is always shown when a real AMD or Intel sensor is found. With `thermal=true` it also throttles threads above `temp_max` (default 85) and stops above `temp_crit` (default 95). |
 | `log_part` | The partition id (the `PARTUUID` that `blkid` prints) of a FAT32 volume to write `scruple-boot.log` to. Nothing is written unless it is set. Every volume id is printed at boot. |
 | `ntp` | `auto` asks the DHCP server's NTP servers, then `ntp.ubuntu.com`, then `time.google.com`. `host[:port]` forces one, `off` keeps the firmware clock. |
@@ -72,7 +70,9 @@ To trust a private pool CA, put its DER file next to `scruple.conf` as `pool-ca.
 - **Safe mode:** the app leaves a breadcrumb before each risky step (opening the display, the setup screen, reading the temperature sensor). If a boot dies in one, the next boot says so and works around it: first the firmware's plain draw call instead of direct framebuffer writes, then without that screen or sensor.
 - **No graphics output:** the app mines with the plain text log. With no config and no screen it tells you to add `address=` to `scruple.conf`.
 
-Temperature comes from the CPU's own sensor (AMD SMN or Intel DTS) and is skipped under a hypervisor. Fan speed shows `n/a` unless a source exists. The firmware describes fans in its ACPI tables, and reading them is not built yet.
+Temperature comes from the CPU's own sensor (AMD SMN or Intel DTS) and is skipped under a hypervisor. Fan speed comes from the embedded controller (`fan_ec`) or, failing that, an ITE Super I/O chip found by its ID, and the Fan card and graph appear only when one of them answers. ACPI has no fan object on the boards I looked at, so it is not used.
+
+At start the app generates a small piece of machine code and runs it once to check the mining engine. If the firmware blocks that, or the result is wrong, it stops with a message saying the machine is not supported or code execution is blocked in the BIOS. There is no slower fallback.
 
 ## Layout
 

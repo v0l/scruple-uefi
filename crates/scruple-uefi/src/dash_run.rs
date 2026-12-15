@@ -263,9 +263,15 @@ pub fn wait_failure(text: &str) {
     let mut screen = FailureScreen { text: String::from(text), size: (d.display.w as f32, d.display.h as f32), dismissed: false, fresh: true };
     while d.display.step(&mut screen) != Step::Finished {
         crate::guard::feed();
+        for line in stats::drain_outbox() {
+            use glass_bench_uefi::seam::LogSink;
+            d.display.log.line(&line);
+        }
         uefi::boot::stall(core::time::Duration::from_millis(20));
     }
     d.display.blank();
+    d.open = true;
+    d.screen.settle(None);
 }
 
 pub fn to_console() {

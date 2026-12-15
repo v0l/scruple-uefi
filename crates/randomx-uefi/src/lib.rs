@@ -260,15 +260,22 @@ impl Drop for Vm {
     }
 }
 
-const VECTORS: &[(&[u8], &[u8], &str)] = &[
-    (b"test key 000", b"This is a test", "639183aae1bf4c9a35884cb46b09cad9175f04efd7684e7262a0ac1c2f0b4e3f"),
-    (b"test key 000", b"Lorem ipsum dolor sit amet", "300a0adb47603dedb42228ccb2b211104f4da45af709cd7547cd049e9489c969"),
-    (
-        b"test key 000",
-        b"sed do eiusmod tempor incididunt ut labore et dolore magna aliqua",
-        "c36d4ed4191e617309867ed66a443be4075014e2b061bcdaf9ce7b721d2b77a8",
-    ),
-];
+pub enum JitProbe {
+    NoCache,
+    NoVm,
+    Hash(alloc::string::String),
+}
+
+pub fn jit_probe(key: &[u8], input: &[u8]) -> JitProbe {
+    let flags = recommended_flags() | FLAG_JIT;
+    let Some(cache) = Cache::new(flags, key) else {
+        return JitProbe::NoCache;
+    };
+    let Some(mut vm) = Vm::light(flags, &cache) else {
+        return JitProbe::NoVm;
+    };
+    JitProbe::Hash(to_hex(&vm.hash(input)))
+}
 
 fn to_hex(bytes: &[u8]) -> alloc::string::String {
     const D: &[u8; 16] = b"0123456789abcdef";
@@ -278,38 +285,4 @@ fn to_hex(bytes: &[u8]) -> alloc::string::String {
         s.push(D[(b & 15) as usize] as char);
     }
     s
-}
-
-pub fn selftest(flags: u32, mut log: impl FnMut(&str)) -> bool {
-    let mut all_ok = true;
-    if let Some(cache) = Cache::new(flags, b"test key 000") {
-        let w0 = cache.word(0);
-        let w1 = cache.word(1_568_413);
-        let w2 = cache.word(33_554_431);
-        let ok = w0 == 0x191e0e1d23c02186 && w1 == 0xf1b62fe6210bf8b1 && w2 == 0x1f47f056d05cd99b;
-        all_ok &= ok;
-        log(&alloc::format!("selftest cache words flags {flags:#x}: {} {w0:016x} {w1:016x} {w2:016x}", if ok { "ok" } else { "MISMATCH" }));
-    }
-    for (i, (key, input, want)) in VECTORS.iter().enumerate() {
-        log(&alloc::format!("selftest {i}: building cache, flags {flags:#x}"));
-        let Some(cache) = Cache::new(flags, key) else {
-            log("selftest: cache allocation failed");
-            return false;
-        };
-        log(&alloc::format!("selftest {i}: creating vm"));
-        let Some(mut vm) = Vm::light(flags, &cache) else {
-            log("selftest: vm creation failed");
-            return false;
-        };
-        log(&alloc::format!("selftest {i}: hashing"));
-        let got = to_hex(&vm.hash(input));
-        let ok = got == *want;
-        all_ok &= ok;
-        log(&alloc::format!(
-            "selftest vector {i} flags {flags:#x}: {} {}",
-            if ok { "ok" } else { "MISMATCH" },
-            &got[..16]
-        ));
-    }
-    all_ok
 }

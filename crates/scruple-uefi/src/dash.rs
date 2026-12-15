@@ -51,7 +51,6 @@ pub struct Snapshot {
     pub uptime_secs: u64,
     pub unix_time: u64,
     pub full_mem: bool,
-    pub jit: bool,
     pub sensor: String,
     pub machine: String,
     pub cpu: String,
@@ -90,7 +89,6 @@ impl Snapshot {
             uptime_secs: s.uptime_secs,
             unix_time: s.unix_time,
             full_mem: s.full_mem,
-            jit: s.jit,
             sensor: s.sensor.clone(),
             machine: s.machine.clone(),
             cpu: s.cpu.clone(),
@@ -193,7 +191,7 @@ impl MinerScreen {
             t,
             "Threads",
             &format!("{} / {}", s.active, s.cores),
-            &format!("{}{}", if s.full_mem { "full memory" } else { "light" }, if s.jit { ", jit" } else { "" }),
+            &if s.full_mem { "full memory" } else { "light" }.to_string(),
         );
         t.end();
 
