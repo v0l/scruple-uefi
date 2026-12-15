@@ -3,8 +3,11 @@
 
 extern crate alloc;
 
+#[macro_use]
+mod stats;
 mod clock;
 mod conf;
+mod dash;
 mod glass_setup;
 mod guard;
 mod link;
@@ -35,7 +38,7 @@ use smoltcp::wire::{DnsQueryType, EthernetAddress, HardwareAddress, IpAddress, I
 use uefi::fs::FileSystem;
 use uefi::prelude::*;
 use uefi::proto::pi::mp::MpServices;
-use uefi::{boot, cstr16, println};
+use uefi::{boot, cstr16};
 
 use pool::ServerMsg;
 
@@ -45,7 +48,7 @@ fn load_file_config() -> conf::Config {
     let fs = match boot::get_image_file_system(boot::image_handle()) {
         Ok(fs) => fs,
         Err(e) => {
-            println!("config: no boot filesystem ({e:?}), using defaults");
+            say!("config: no boot filesystem ({e:?}), using defaults");
             return conf::Config::default();
         }
     };
@@ -53,17 +56,17 @@ fn load_file_config() -> conf::Config {
     let text = match fs.read_to_string(uefi::fs::Path::new(cstr16!("\\scruple.conf"))) {
         Ok(t) => t,
         Err(_) => {
-            println!("config: no scruple.conf on boot volume, using defaults");
+            say!("config: no scruple.conf on boot volume, using defaults");
             return conf::Config::default();
         }
     };
     match conf::parse(&text) {
         Ok(c) => {
-            println!("config: loaded scruple.conf");
+            say!("config: loaded scruple.conf");
             c
         }
         Err(e) => {
-            println!("config: {e}; using defaults");
+            say!("config: {e}; using defaults");
             conf::Config::default()
         }
     }
@@ -73,11 +76,11 @@ fn load_config() -> conf::Config {
     let file = load_file_config();
     let mut cfg = match store::load() {
         Some(Ok(saved)) => {
-            println!("config: using settings saved in NVRAM (scruple.conf is the fallback)");
+            say!("config: using settings saved in NVRAM (scruple.conf is the fallback)");
             saved
         }
         Some(Err(e)) => {
-            println!("config: saved settings are invalid ({e}), using scruple.conf");
+            say!("config: saved settings are invalid ({e}), using scruple.conf");
             file.clone()
         }
         None => file.clone(),
@@ -86,16 +89,16 @@ fn load_config() -> conf::Config {
         let start = if cfg.address.is_empty() { file.clone() } else { cfg.clone() };
         match setup_ui::run(&start) {
             setup_ui::Done::Save(c) => {
-                println!("config: saved to NVRAM");
+                say!("config: saved to NVRAM");
                 cfg = c;
             }
-            setup_ui::Done::Start | setup_ui::Done::NoScreen => println!("config: starting without saving"),
+            setup_ui::Done::Start | setup_ui::Done::NoScreen => say!("config: starting without saving"),
             setup_ui::Done::Reset => match store::reset() {
                 Ok(()) => {
-                    println!("config: saved settings deleted, using scruple.conf");
+                    say!("config: saved settings deleted, using scruple.conf");
                     cfg = file;
                 }
-                Err(e) => println!("config: reset failed: {e}"),
+                Err(e) => say!("config: reset failed: {e}"),
             },
         }
     }
@@ -126,7 +129,7 @@ fn load_extra_roots() -> Vec<Vec<u8>> {
     let mut fs = FileSystem::new(fs);
     match fs.read(uefi::fs::Path::new(cstr16!("\\pool-ca.der"))) {
         Ok(der) => {
-            println!("tls: trusting extra root from pool-ca.der");
+            say!("tls: trusting extra root from pool-ca.der");
             alloc::vec![der]
         }
         Err(_) => Vec::new(),
@@ -143,7 +146,7 @@ fn start_aps(want: usize) -> usize {
     let handle = match boot::get_handle_for_protocol::<MpServices>() {
         Ok(h) => h,
         Err(_) => {
-            println!("cpu: no MP services, mining on the boot processor only");
+            say!("cpu: no MP services, mining on the boot processor only");
             return 1;
         }
     };
@@ -156,7 +159,7 @@ fn start_aps(want: usize) -> usize {
         Err(_) => return 1,
     };
     let total = if want == 0 { count.enabled } else { want.min(count.enabled) }.max(1);
-    println!("cpu: {} logical processors, enabled {}, using {}", count.total, count.enabled, total);
+    say!("cpu: {} logical processors, enabled {}, using {}", count.total, count.enabled, total);
     worker::set_total(total);
     if total > 1 {
         let event = unsafe { boot::create_event(boot::EventType::empty(), boot::Tpl::APPLICATION, None, None) };
@@ -164,16 +167,16 @@ fn start_aps(want: usize) -> usize {
             Ok(ev) => {
                 let r = mp.startup_all_aps(false, worker::ap_main, core::ptr::null_mut(), Some(ev), None);
                 if let Err(e) = r {
-                    println!("cpu: starting application processors failed: {e:?}");
+                    say!("cpu: starting application processors failed: {e:?}");
                 }
             }
-            Err(e) => println!("cpu: no event for AP startup: {e:?}"),
+            Err(e) => say!("cpu: no event for AP startup: {e:?}"),
         }
         let deadline = tsc() + 2_000_000_000;
         while worker::alive_workers() + 1 < total && tsc() < deadline {
             core::hint::spin_loop();
         }
-        println!("cpu: {} application processors running", worker::alive_workers());
+        say!("cpu: {} application processors running", worker::alive_workers());
     }
     total
 }
@@ -212,22 +215,22 @@ fn mask() -> [u8; 4] {
 #[entry]
 fn main() -> Status {
     uefi::helpers::init().unwrap();
-    println!("scruple-os: UEFI app, no kernel, no bootloader");
+    say!("scruple-os: UEFI app, no kernel, no bootloader");
     let cfg = load_config();
     guard::start(cfg.watchdog_secs);
-    println!("pool {}:{} path {} worker {}", cfg.pool_host, cfg.pool_port, cfg.ws_path, cfg.worker);
+    say!("pool {}:{} path {} worker {}", cfg.pool_host, cfg.pool_port, cfg.ws_path, cfg.worker);
 
     let tsc_hz = calibrate_tsc_hz();
-    println!("tsc {} MHz", tsc_hz / 1_000_000);
+    say!("tsc {} MHz", tsc_hz / 1_000_000);
     let boot_tsc = tsc();
     let now = || Instant::from_micros((((tsc() - boot_tsc) as u128 * 1_000_000) / tsc_hz as u128) as i64);
 
     let mut dev = match net::SnpDevice::open() {
         Ok(d) => d,
         Err(e) => {
-            println!("no usable network interface: {e:?}");
-            println!("the firmware exposes no UEFI network driver for this card; see the nic lines above");
-            println!("halting so this stays on screen, power off to leave");
+            say!("no usable network interface: {e:?}");
+            say!("the firmware exposes no UEFI network driver for this card; see the nic lines above");
+            say!("halting so this stays on screen, power off to leave");
             loop {
                 boot::stall(Duration::from_secs(60));
             }
@@ -236,42 +239,42 @@ fn main() -> Status {
         }
     };
     let mac = dev.mac();
-    println!(
+    say!(
         "nic {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} media_present={}",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], dev.media_present()
     );
 
     let workers = start_aps(cfg.threads);
-    println!("randomx: ran {} static constructors", randomx_uefi::run_static_constructors());
+    say!("randomx: ran {} static constructors", randomx_uefi::run_static_constructors());
     let base_flags = randomx_uefi::recommended_flags() & !randomx_uefi::FLAG_JIT;
-    println!("step: interpreter selftest");
-    let _ = randomx_uefi::selftest(base_flags, |m| println!("{m}"));
+    say!("step: interpreter selftest");
+    let _ = randomx_uefi::selftest(base_flags, |m| say!("{m}"));
     if cfg.jit {
-        println!("step: jit selftest");
-        let _ = randomx_uefi::selftest(base_flags | randomx_uefi::FLAG_JIT, |m| println!("{m}"));
+        say!("step: jit selftest");
+        let _ = randomx_uefi::selftest(base_flags | randomx_uefi::FLAG_JIT, |m| say!("{m}"));
     }
-    println!("step: creating engine");
+    say!("step: creating engine");
     let mut engine = miner::Engine::new(workers, cfg.full_mem, cfg.jit);
-    println!("step: starting network");
+    say!("step: starting network");
     let sensor = if cfg.thermal {
         match sensors::Sensor::detect() {
             Ok(s) => {
-                println!("thermal: {} reads {:?} mC, limit {} C, stop at {} C", s.name(), s.read_millicelsius(), cfg.temp_max, cfg.temp_crit);
+                say!("thermal: {} reads {:?} mC, limit {} C, stop at {} C", s.name(), s.read_millicelsius(), cfg.temp_max, cfg.temp_crit);
                 Some(s)
             }
             Err(why) => {
-                println!("thermal: no sensor ({why}), mining without a temperature limit");
+                say!("thermal: no sensor ({why}), mining without a temperature limit");
                 None
             }
         }
     } else {
-        println!("thermal: disabled in config");
+        say!("thermal: disabled in config");
         None
     };
     let mut heat = thermal::Controller::new(workers, cfg.temp_max, cfg.temp_crit);
     let fake_t0 = tsc();
     if cfg.fake_temp.is_some() {
-        println!("thermal: SIMULATED temperature ramp for testing");
+        say!("thermal: SIMULATED temperature ramp for testing");
     }
     let mut last_heat = now();
     let mut temp_mc: Option<i32> = None;
@@ -301,7 +304,7 @@ fn main() -> Status {
         match tls::client_config(unix_time, &load_extra_roots()) {
             Ok(c) => Some(c),
             Err(e) => {
-                println!("tls: config error {e}");
+                say!("tls: config error {e}");
                 return Status::ABORTED;
             }
         }
@@ -360,12 +363,12 @@ fn main() -> Status {
                     crash_armed = false;
                     guard::mark_crash_test_fired();
                     if hang {
-                        println!("crash test: hanging now, the watchdog should reset in {} s", cfg.watchdog_secs);
+                        say!("crash test: hanging now, the watchdog should reset in {} s", cfg.watchdog_secs);
                         loop {
                             core::hint::spin_loop();
                         }
                     } else {
-                        println!("crash test: panicking now");
+                        say!("crash test: panicking now");
                         panic!("crash test");
                     }
                 }
@@ -374,14 +377,14 @@ fn main() -> Status {
 
         if lease.is_none() && (t - last_wait_note).total_millis() >= 5_000 {
             last_wait_note = t;
-            println!(
+            say!(
                 "waiting for DHCP lease, ethernet link {}",
                 if dev.media_present() { "up" } else { "DOWN, check the cable and switch port" }
             );
         }
 
         if let Some(reason) = fail.take() {
-            println!("session: {reason}");
+            say!("session: {reason}");
             sockets.get_mut::<tcp::Socket>(tcp_handle).abort();
             link = link::Link::plain();
             rx.clear();
@@ -391,7 +394,7 @@ fn main() -> Status {
             dns_query = None;
             reconnects += 1;
             let delay = backoff.next_delay_ms(tsc());
-            println!("session: reconnect {reconnects} in {delay} ms");
+            say!("session: reconnect {reconnects} in {delay} ms");
             retry_at = t + smoltcp::time::Duration::from_millis(delay);
             set_phase!(Phase::Idle);
             continue;
@@ -412,7 +415,7 @@ fn main() -> Status {
         if let Some(ev) = dhcp_event {
             match ev {
                 Some((address, router, dns_servers, ntp_servers)) => {
-                    println!("dhcp: {} router {:?} dns {:?} ntp {:?}", address, router, dns_servers, ntp_servers);
+                    say!("dhcp: {} router {:?} dns {:?} ntp {:?}", address, router, dns_servers, ntp_servers);
                     dhcp_ntp = ntp_servers;
                     let changed = lease.is_some() && lease != Some(address);
                     iface.update_ip_addrs(|a| {
@@ -431,7 +434,7 @@ fn main() -> Status {
                     }
                 }
                 None => {
-                    println!("dhcp: lost lease");
+                    say!("dhcp: lost lease");
                     lease = None;
                     if phase != Phase::Idle {
                         fail = Some("lease lost".into());
@@ -455,7 +458,7 @@ fn main() -> Status {
             if matches!(ntp, NtpStage::Next) {
                 match ntp_list.get(ntp_index).cloned() {
                     None => {
-                        println!("ntp: no server answered, keeping the firmware clock");
+                        say!("ntp: no server answered, keeping the firmware clock");
                         ntp = NtpStage::Done;
                     }
                     Some(c) => {
@@ -465,11 +468,11 @@ fn main() -> Status {
                             sntp::Target::Host(ref h) => {
                                 match sockets.get_mut::<dns::Socket>(dns_handle).start_query(iface.context(), h, DnsQueryType::A) {
                                     Ok(q) => {
-                                        println!("ntp: resolving {h} ({})", c.label);
+                                        say!("ntp: resolving {h} ({})", c.label);
                                         ntp = NtpStage::Resolving(q);
                                     }
                                     Err(e) => {
-                                        println!("ntp: dns error for {h}: {e:?}");
+                                        say!("ntp: dns error for {h}: {e:?}");
                                         ntp_index += 1;
                                     }
                                 }
@@ -483,14 +486,14 @@ fn main() -> Status {
                     Ok(addrs) => match addrs.iter().find_map(|a| if let IpAddress::Ipv4(v) = a { Some(*v) } else { None }) {
                         Some(ip) => ntp = NtpStage::Send(ip),
                         None => {
-                            println!("ntp: no IPv4 address, trying the next server");
+                            say!("ntp: no IPv4 address, trying the next server");
                             ntp_index += 1;
                             ntp = NtpStage::Next;
                         }
                     },
                     Err(dns::GetQueryResultError::Pending) => {}
                     Err(e) => {
-                        println!("ntp: dns failed {e:?}, trying the next server");
+                        say!("ntp: dns failed {e:?}, trying the next server");
                         ntp_index += 1;
                         ntp = NtpStage::Next;
                     }
@@ -509,7 +512,7 @@ fn main() -> Status {
                         ntp = NtpStage::Waiting2 { ip, nonce, sent_at: t, local_ms: rtc_unix_time() * 1000 };
                     }
                     Err(e) => {
-                        println!("ntp: send to {ip} failed {e:?}, trying the next server");
+                        say!("ntp: send to {ip} failed {e:?}, trying the next server");
                         ntp_index += 1;
                         ntp = NtpStage::Next;
                     }
@@ -526,11 +529,11 @@ fn main() -> Status {
                             let rtt = (t - sent_at).total_millis();
                             let off = sntp::offset_ms(server_ms, rtt, local_ms);
                             CLOCK_OFFSET_MS.store(off, core::sync::atomic::Ordering::Relaxed);
-                            println!("ntp: {ip} ({label}) answered, clock offset {off} ms (round trip {rtt} ms), unix {}", unix_time());
+                            say!("ntp: {ip} ({label}) answered, clock offset {off} ms (round trip {rtt} ms), unix {}", unix_time());
                             finished = true;
                             break;
                         }
-                        Err(why) => println!("ntp: ignoring reply from {ip} ({why:?})"),
+                        Err(why) => say!("ntp: ignoring reply from {ip} ({why:?})"),
                     }
                 }
                 if finished {
@@ -538,7 +541,7 @@ fn main() -> Status {
                     ntp = NtpStage::Done;
                 } else if (t - sent_at).total_millis() >= NTP_TRY_MS {
                     if ntp_tries >= NTP_MAX_TRIES {
-                        println!("ntp: no answer from {ip} ({label}), trying the next server");
+                        say!("ntp: no answer from {ip} ({label}), trying the next server");
                         ntp_index += 1;
                         ntp = NtpStage::Next;
                     } else {
@@ -547,7 +550,7 @@ fn main() -> Status {
                 }
             }
             if !matches!(ntp, NtpStage::Done) && (t - ntp_started).total_millis() > NTP_TOTAL_MS {
-                println!("ntp: gave up after {} ms, keeping the firmware clock", NTP_TOTAL_MS);
+                say!("ntp: gave up after {} ms, keeping the firmware clock", NTP_TOTAL_MS);
                 sockets.get_mut::<udp::Socket>(udp_handle).close();
                 ntp = NtpStage::Done;
             }
@@ -562,7 +565,7 @@ fn main() -> Status {
                         .start_query(iface.context(), &cfg.pool_host, DnsQueryType::A);
                     match q {
                         Ok(h) => {
-                            println!("dns: resolving {}", cfg.pool_host);
+                            say!("dns: resolving {}", cfg.pool_host);
                             dns_query = Some(h);
                             set_phase!(Phase::Resolving);
                         }
@@ -580,7 +583,7 @@ fn main() -> Status {
                 match sockets.get_mut::<dns::Socket>(dns_handle).get_query_result(h) {
                     Ok(addrs) => {
                         if let Some(IpAddress::Ipv4(ip)) = addrs.iter().find(|a| matches!(a, IpAddress::Ipv4(_))) {
-                            println!("dns: {} is {}", cfg.pool_host, ip);
+                            say!("dns: {} is {}", cfg.pool_host, ip);
                             connect_to = Some(*ip);
                         } else {
                             fail = Some("dns returned no IPv4 address".into());
@@ -601,7 +604,7 @@ fn main() -> Status {
             let local_port = 49152 + (tsc() % 10000) as u16;
             match s.connect(iface.context(), (IpAddress::Ipv4(ip), cfg.pool_port), local_port) {
                 Ok(()) => {
-                    println!("tcp: connecting to {ip}:{}", cfg.pool_port);
+                    say!("tcp: connecting to {ip}:{}", cfg.pool_port);
                     set_phase!(Phase::Connecting);
                 }
                 Err(e) => {
@@ -628,7 +631,7 @@ fn main() -> Status {
                         continue;
                     }
                 }
-                println!("tls: handshake started with {}", cfg.sni.as_deref().unwrap_or(&cfg.pool_host));
+                say!("tls: handshake started with {}", cfg.sni.as_deref().unwrap_or(&cfg.pool_host));
             }
             set_phase!(Phase::TlsHandshake);
         }
@@ -644,7 +647,7 @@ fn main() -> Status {
 
         if phase == Phase::TlsHandshake && link.ready() {
             if cfg.tls {
-                println!("tls: established");
+                say!("tls: established");
             }
             let mut seed = [0u8; 16];
             seed[..8].copy_from_slice(&tsc().to_le_bytes());
@@ -664,7 +667,7 @@ fn main() -> Status {
             match ws::handshake_response_len(&rx, &expected_accept) {
                 Some(Ok(n)) => {
                     rx.drain(..n);
-                    println!("ws: upgraded");
+                    say!("ws: upgraded");
                     set_phase!(Phase::Hello);
                 }
                 Some(Err(())) => {
@@ -687,11 +690,11 @@ fn main() -> Status {
             match frame {
                 ws::Frame::Text(text) => match pool::parse(&text) {
                     Ok(ServerMsg::Welcome { pool_name, network }) => {
-                        println!("pool: {pool_name} ({network})");
+                        say!("pool: {pool_name} ({network})");
                     }
                     Ok(ServerMsg::Job { job, height, clean }) => {
-                        println!("job {} h={height} clean={clean} nonces {}..={}", job.job_id, job.nonce_start, job.nonce_end);
-                        engine.start_job(&job, |m| println!("{m}"));
+                        say!("job {} h={height} clean={clean} nonces {}..={}", job.job_id, job.nonce_start, job.nonce_end);
+                        engine.start_job(&job, |m| say!("{m}"));
                         current_header = Some(job.header);
                         current_diff = job.share_difficulty;
                         last_rx = now();
@@ -703,9 +706,9 @@ fn main() -> Status {
                             Some(target) if d > 0 => {
                                 engine.retarget(target);
                                 current_diff = d;
-                                println!("pool set share difficulty {d}");
+                                say!("pool set share difficulty {d}");
                             }
-                            _ => println!("ignored set_difficulty {d}"),
+                            _ => say!("ignored set_difficulty {d}"),
                         }
                     }
                     Ok(ServerMsg::Pong) => {}
@@ -714,7 +717,7 @@ fn main() -> Status {
                             if d != current_diff {
                                 if let Some(target) = miner::target_for_difficulty(d, &h) {
                                     engine.retarget(target);
-                                    println!("pool share difficulty {current_diff} -> {d} (from share ack)");
+                                    say!("pool share difficulty {current_diff} -> {d} (from share ack)");
                                     current_diff = d;
                                 }
                             }
@@ -724,11 +727,11 @@ fn main() -> Status {
                         } else {
                             rejected += 1;
                         }
-                        println!("share ack accepted={ok} block={block_found} reason={reason:?} total_ok={accepted}");
+                        say!("share ack accepted={ok} block={block_found} reason={reason:?} total_ok={accepted}");
                     }
-                    Ok(ServerMsg::Error(e)) => println!("pool error {e}"),
+                    Ok(ServerMsg::Error(e)) => say!("pool error {e}"),
                     Ok(ServerMsg::Ignored) => {}
-                    Err(e) => println!("bad frame: {e}"),
+                    Err(e) => say!("bad frame: {e}"),
                 },
                 ws::Frame::Ping(p) => {
                     link.send(&ws::encode_client_frame(0xA, &p, mask()));
@@ -769,12 +772,12 @@ fn main() -> Status {
                     let after = heat.update(temp_mc);
                     if after != before {
                         worker::set_active(after);
-                        println!("thermal: {:?} mC, mining threads {before} -> {after} of {}", temp_mc, heat.total());
+                        say!("thermal: {:?} mC, mining threads {before} -> {after} of {}", temp_mc, heat.total());
                     }
                 }
             }
             while let Some(hit) = engine.poll_hit() {
-                println!("share found nonce={} hash={}", hit.nonce, miner::hex_encode(&hit.hash[..8]));
+                say!("share found nonce={} hash={}", hit.nonce, miner::hex_encode(&hit.hash[..8]));
                 let msg = pool::submit(req_id, engine.current_job_id(), &hit, hps);
                 req_id += 1;
                 link.send(&ws::encode_client_frame(0x1, msg.as_bytes(), mask()));
@@ -789,7 +792,7 @@ fn main() -> Status {
                     rate_h0 = h;
                 }
                 link.send(&ws::encode_client_frame(0x1, pool::ping(0, hps).as_bytes(), mask()));
-                println!(
+                say!(
                     "hashrate {hps} H/s on {} cores total {h} mode {} temp {} threads {}",
                     engine.workers(),
                     if engine.is_full_mem() { "full" } else { "light" },
@@ -801,7 +804,7 @@ fn main() -> Status {
 
         if cfg.stop_after > 0 && accepted >= cfg.stop_after {
             let total = engine.hashes();
-            println!("SELFTEST OK: accepted={accepted} rejected={rejected} hashes={total} cores={}", engine.workers());
+            say!("SELFTEST OK: accepted={accepted} rejected={rejected} hashes={total} cores={}", engine.workers());
             guard::mark_clean_exit();
             engine.stop();
             link.send(&ws::encode_client_frame(0x8, &1000u16.to_be_bytes(), mask()));

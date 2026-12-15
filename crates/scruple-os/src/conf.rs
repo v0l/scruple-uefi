@@ -37,6 +37,7 @@ pub struct Config {
     pub crash_test: Option<CrashTest>,
     pub setup_wait_secs: u64,
     pub setup_mode: Option<(usize, usize)>,
+    pub dashboard: bool,
     pub stop_after: u64,
 }
 
@@ -62,6 +63,7 @@ impl Default for Config {
             crash_test: None,
             setup_wait_secs: 4,
             setup_mode: None,
+            dashboard: true,
             stop_after: 0,
         }
     }
@@ -86,6 +88,7 @@ pub fn serialize(c: &Config) -> String {
     s.push_str(&alloc::format!("temp_crit={}\n", c.temp_crit));
     s.push_str(&alloc::format!("watchdog={}\n", c.watchdog_secs));
     s.push_str(&alloc::format!("setup_wait={}\n", c.setup_wait_secs));
+    s.push_str(&alloc::format!("dashboard={}\n", c.dashboard));
     match &c.ntp {
         NtpSetting::Auto => s.push_str("ntp=auto\n"),
         NtpSetting::Off => s.push_str("ntp=off\n"),
@@ -172,6 +175,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 }
             }
             "setup_wait" => c.setup_wait_secs = v.parse().map_err(|_| alloc::format!("line {}: bad setup_wait seconds", n + 1))?,
+            "dashboard" => c.dashboard = !matches!(v, "0" | "false" | "no" | "off"),
             "stop_after" => c.stop_after = v.parse().map_err(|_| alloc::format!("line {}: bad stop_after", n + 1))?,
             other => return Err(alloc::format!("line {}: unknown key {other}", n + 1)),
         }
