@@ -16,8 +16,9 @@ pub fn rows_for(height_dp: f32) -> usize {
 pub fn hashrate_line(hps: u64, active: usize, available: usize, total: u64, full_mem: bool, temp_mc: Option<i32>) -> String {
     let temp = temp_mc.map_or(String::from("n/a"), |m| format!("{}C", m / 1000));
     let mode = if full_mem { "full" } else { "light" };
+    let threads = |n: usize| if n == 1 { "thread" } else { "threads" };
     if active == available {
-        format!("hashrate {hps} H/s on {active} threads total {total} mode {mode} temp {temp}")
+        format!("hashrate {hps} H/s on {active} {} total {total} mode {mode} temp {temp}", threads(active))
     } else {
         format!("hashrate {hps} H/s on {active} of {available} threads total {total} mode {mode} temp {temp}")
     }

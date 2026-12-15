@@ -23,6 +23,8 @@ const LOG_ROWS: usize = MAX_ROWS;
 const HASH_CHART: Id = Id::new("dash-hashrate");
 const TEMP_CHART: Id = Id::new("dash-temp");
 const FAN_CHART: Id = Id::new("dash-fan");
+const SHARE_LIST: Id = Id::new("dash-shares");
+const EVENT_LIST: Id = Id::new("dash-events");
 
 #[derive(Clone, Default, PartialEq)]
 pub struct Snapshot {
@@ -228,15 +230,23 @@ impl MinerScreen {
         if s.shares.is_empty() {
             t.label("no shares yet").role(Role::Hint).dim();
         }
+        t.scroll(SHARE_LIST).align(Align::Stretch).flex(1.0);
+        t.col().gap(Space::Xs).align(Align::Stretch);
         for e in s.shares.iter().take(rows) {
             t.label(&share_line(e, s.unix_time)).role(Role::Hint).wrap_lines(1);
         }
         t.end();
+        t.end();
+        t.end();
         t.col().gap(Space::Xs).pad(Space::Md).align(Align::Stretch).flex(1.0).surface(glass_bench_widgets::Surface::Raised);
         t.label("Events").role(Role::Hint);
-        for l in s.log.iter().skip(s.log.len().saturating_sub(rows)) {
+        t.scroll(EVENT_LIST).align(Align::Stretch).flex(1.0);
+        t.col().gap(Space::Xs).align(Align::Stretch);
+        for l in s.log.iter().rev().take(rows) {
             t.label(l).role(Role::Hint).wrap_lines(1);
         }
+        t.end();
+        t.end();
         t.end();
         t.end();
 

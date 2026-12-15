@@ -26,6 +26,7 @@ fn the_hashrate_line_names_the_threads_that_are_running_and_how_many_exist() {
         "hashrate 5600 H/s on 12 threads total 1 mode light temp n/a"
     );
     assert!(!hashrate_line(1, 1, 4, 1, true, None).contains("cores"));
+    assert_eq!(hashrate_line(29, 1, 1, 503, false, Some(61_000)), "hashrate 29 H/s on 1 thread total 503 mode light temp 61C");
 }
 
 #[test]
