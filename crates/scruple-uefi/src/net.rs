@@ -12,12 +12,21 @@ pub struct SnpDevice {
     mac: [u8; 6],
 }
 
+fn net_step(text: &str) {
+    let _ = crate::stats::with(|s| s.status = alloc::format!("{text}..."));
+    say!("net: {text}");
+    crate::guard::breadcrumb(&alloc::format!("net: {text}"));
+    let _ = crate::dash_run::pump(true);
+}
+
 impl SnpDevice {
     pub fn open() -> uefi::Result<Self> {
+        net_step("looking for network handles");
         let mut handles = boot::find_handles::<SimpleNetwork>().unwrap_or_default();
         if handles.is_empty() {
-            say!("net: no network handle yet, connecting all firmware drivers");
+            net_step("no handle yet, connecting all firmware drivers");
             connect_all();
+            net_step("looking for network handles again");
             handles = boot::find_handles::<SimpleNetwork>().unwrap_or_default();
         }
         if handles.is_empty() {
@@ -39,6 +48,7 @@ impl SnpDevice {
     }
 
     fn try_handle(i: usize, handle: uefi::Handle) -> uefi::Result<Self> {
+        net_step(&alloc::format!("opening handle {i}"));
         let mut snp = boot::open_protocol_exclusive::<SimpleNetwork>(handle).map_err(|e| {
             say!("net[{i}]: exclusive open failed {:?}", e.status());
             e
@@ -53,18 +63,21 @@ impl SnpDevice {
             );
         }
         if snp.mode().state == NetworkState::STOPPED {
+            net_step(&alloc::format!("starting handle {i}"));
             snp.start().map_err(|e| {
                 say!("net[{i}]: start failed {:?}", e.status());
                 e
             })?;
         }
         if snp.mode().state == NetworkState::STARTED {
+            net_step(&alloc::format!("initializing handle {i}"));
             snp.initialize(0, 0).map_err(|e| {
                 say!("net[{i}]: initialize failed {:?}", e.status());
                 e
             })?;
         }
         let mask = snp.mode().receive_filter_mask;
+        net_step(&alloc::format!("setting receive filters on handle {i}"));
         let wanted = (ReceiveFlags::UNICAST | ReceiveFlags::BROADCAST | ReceiveFlags::PROMISCUOUS).bits() & mask;
         if let Err(e) = snp.receive_filters(ReceiveFlags::from_bits_truncate(wanted), ReceiveFlags::empty(), false, None) {
             say!("net[{i}]: receive_filters {:?}, continuing", e.status());
@@ -89,9 +102,32 @@ impl SnpDevice {
     }
 }
 
+fn path_text(h: uefi::Handle) -> alloc::string::String {
+    boot::open_protocol_exclusive::<uefi::proto::device_path::DevicePath>(h)
+        .map(|p| alloc::format!("{}", &*p))
+        .unwrap_or_default()
+}
+
+fn guards_display(path: &str, display_paths: &[alloc::string::String]) -> bool {
+    !path.is_empty() && display_paths.iter().any(|d| d.starts_with(path))
+}
+
 fn connect_all() {
+    use uefi::proto::console::gop::GraphicsOutput;
+    let display_paths: Vec<alloc::string::String> = boot::find_handles::<GraphicsOutput>()
+        .unwrap_or_default()
+        .into_iter()
+        .map(path_text)
+        .collect();
     if let Ok(all) = boot::locate_handle_buffer(boot::SearchType::AllHandles) {
-        for h in all.iter() {
+        let total = all.len();
+        for (n, h) in all.iter().enumerate() {
+            let path = path_text(*h);
+            if guards_display(&path, &display_paths) {
+                say!("net: leaving {path} alone, the screen depends on it");
+                continue;
+            }
+            crate::guard::breadcrumb(&alloc::format!("net: connecting driver handle {n} of {total} {path}"));
             let _ = boot::connect_controller(*h, &[], None, true);
         }
     }
