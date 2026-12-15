@@ -23,6 +23,7 @@ mod miner_math;
 mod net;
 mod netreport;
 mod pool;
+mod pxeconf;
 mod redraw;
 mod retry;
 mod safe;

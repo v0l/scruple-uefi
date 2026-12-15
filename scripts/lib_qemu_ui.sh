@@ -31,7 +31,7 @@ start_qemu() {
         -machine q35,i8042=off -cpu host -smp ${CPUS:-1} -m ${MEM:-2048} -accel kvm \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
         -drive if=pflash,format=raw,file="$ESP/vars.fd" \
-        -drive format=raw,file=fat:rw:"$ESP" \
+        ${DISK_ARGS:--drive format=raw,file=fat:rw:"$ESP"} \
         ${NIC_ARGS:--netdev user,id=n0 -device e1000,netdev=n0} \
         -device VGA,id=vga,xres="$W",yres="$H" -device qemu-xhci -device usb-kbd \
         -display none -serial file:"$ESP/serial.log" \
