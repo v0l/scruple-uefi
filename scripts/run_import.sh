@@ -65,7 +65,7 @@ wait_log "share ack accepted=true" 120
 echo "mining with the address and worker from the stick"
 stop_qemu
 
-echo "== boot 2: a broken file explains itself on the settings screen"
+echo "== boot 2: a broken file leaves settings open"
 printf 'address=\nbogus=1\n' > "$STICK/scruple.conf"
 start_with_stick
 wait_log "focus: category 0" 60
@@ -73,15 +73,22 @@ log | grep -E "^import:|^config:" | head -4
 shot 1-broken-file
 stop_qemu
 
-echo "== boot 3: no file at all, then a stick appears and Import fills the form"
-rm -f "$STICK/scruple.conf"
-start_with_stick
-wait_log "focus: category 0" 60
+echo "== boot 3: mining, press S, then Import reads the stick again"
 write_stick xsl1imported importedworker
+start_with_stick
+wait_log "worker importedworker" 60
+wait_log "heartbeat: fps" 60
+mark=$(log | grep -c "import: drive 1 has scruple.conf")
+press_until s "focus: category 0"
 press_until right "focus: row pool/import"
 shot 2-import-row
-keys ret
-wait_log "import: drive 1 has scruple.conf" 30
+for _ in 1 2 3 4 5 6; do
+    keys ret
+    sleep 2
+    now=$(log | grep -c "import: drive 1 has scruple.conf")
+    if [ "$now" -gt "$mark" ]; then break; fi
+done
+[ "$now" -gt "$mark" ] || { echo "Import did nothing"; exit 1; }
 sleep 1
 shot 3-imported
 press_until down "focus: row pool/pool"

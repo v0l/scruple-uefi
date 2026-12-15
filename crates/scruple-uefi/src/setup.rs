@@ -61,7 +61,7 @@ fn build_model(c: &Config) -> SettingsModel {
             alloc::vec![
                 Section::new(
                     "Import",
-                    alloc::vec![Row::action("import", "Read scruple.conf from a USB stick or drive").value("Import")],
+                    alloc::vec![Row::action("import", "Import scruple.conf from a drive").value("Import")],
                 ),
                 Section::new(
                 "Connection",
