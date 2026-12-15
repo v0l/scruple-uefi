@@ -437,7 +437,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_core"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=main#baa5ad65505c140b7d081d49d12061d8d0825912"
+source = "git+https://github.com/v0l/glass_bench?branch=main#b847778047cd0ca2d2e85af949cdda5c5176c76e"
 dependencies = [
  "libm",
  "unicode-segmentation",
@@ -446,12 +446,12 @@ dependencies = [
 [[package]]
 name = "glass_bench_fonts"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=main#baa5ad65505c140b7d081d49d12061d8d0825912"
+source = "git+https://github.com/v0l/glass_bench?branch=main#b847778047cd0ca2d2e85af949cdda5c5176c76e"
 
 [[package]]
 name = "glass_bench_paint"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=main#baa5ad65505c140b7d081d49d12061d8d0825912"
+source = "git+https://github.com/v0l/glass_bench?branch=main#b847778047cd0ca2d2e85af949cdda5c5176c76e"
 dependencies = [
  "bytemuck",
  "glass_bench_core",
@@ -460,7 +460,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_soft"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=main#baa5ad65505c140b7d081d49d12061d8d0825912"
+source = "git+https://github.com/v0l/glass_bench?branch=main#b847778047cd0ca2d2e85af949cdda5c5176c76e"
 dependencies = [
  "ab_glyph",
  "glass_bench_core",
@@ -471,7 +471,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_uefi"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=main#baa5ad65505c140b7d081d49d12061d8d0825912"
+source = "git+https://github.com/v0l/glass_bench?branch=main#b847778047cd0ca2d2e85af949cdda5c5176c76e"
 dependencies = [
  "glass_bench_core",
  "glass_bench_fonts",
@@ -485,7 +485,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_ui"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=main#baa5ad65505c140b7d081d49d12061d8d0825912"
+source = "git+https://github.com/v0l/glass_bench?branch=main#b847778047cd0ca2d2e85af949cdda5c5176c76e"
 dependencies = [
  "glass_bench_core",
  "glass_bench_paint",
@@ -495,7 +495,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_widgets"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=main#baa5ad65505c140b7d081d49d12061d8d0825912"
+source = "git+https://github.com/v0l/glass_bench?branch=main#b847778047cd0ca2d2e85af949cdda5c5176c76e"
 dependencies = [
  "glass_bench_core",
  "glass_bench_paint",

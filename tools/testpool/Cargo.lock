@@ -465,7 +465,7 @@ dependencies = [
 [[package]]
 name = "glass_bench_core"
 version = "0.1.0"
-source = "git+https://github.com/v0l/glass_bench?branch=main#baa5ad65505c140b7d081d49d12061d8d0825912"
+source = "git+https://github.com/v0l/glass_bench?branch=main#b847778047cd0ca2d2e85af949cdda5c5176c76e"
 dependencies = [
  "libm",
  "unicode-segmentation",
